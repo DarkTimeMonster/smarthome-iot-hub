@@ -1,0 +1,10 @@
+{
+  "name": "SmartHome IoT Hub",
+  "short_name": "SmartHome",
+  "description": "Управление умным домом и визуальный конструктор сценариев",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d121c",
+  "theme_color": "#0ea5e9",
+  "orientation": "portrait-primary"
+}

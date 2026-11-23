@@ -1,0 +1,13 @@
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+    version: latest
+
+build:
+  dockerfileName: Dockerfile
+  skip: false
+
+run:
+  containerPort: 8080
+  persistenceMount: /app/data

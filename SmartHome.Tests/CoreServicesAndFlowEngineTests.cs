@@ -1,0 +1,176 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using ClosedXML.Excel;
+using Microsoft.EntityFrameworkCore;
+using SmartHome.Application.DTOs;
+using SmartHome.Application.Services;
+using SmartHome.DeviceGateway;
+using SmartHome.Domain.Entities;
+using SmartHome.Domain.Enums;
+
+namespace SmartHome.Tests;
+
+public class CoreServicesAndFlowEngineTests
+{
+    private static (EventAndNotificationService Events, AuthService Auth, DeviceService Devices,
+        VisualFlowEngineService Flow, SensorService Sensors, AnalyticsReportService Analytics,
+        StorageAndHubService Hub, RealDeviceGateway Gateway, TestHttpTransportHandler Http,
+        NullRealtimeNotifier Notifier) CreateServices(DAL.SmartHomeDbContext db)
+    {
+        var notifier = new NullRealtimeNotifier();
+        var mqtt = new RealMqttClientManager();
+        var handler = new TestHttpTransportHandler();
+        var gateway = new RealDeviceGateway(mqtt, new HttpClient(handler));
+        var events = new EventAndNotificationService(db, notifier);
+        var auth = new AuthService(db, events);
+        var devices = new DeviceService(db, gateway, events, notifier);
+        var flow = new VisualFlowEngineService(db, devices, events, notifier);
+        var sensors = new SensorService(db, events, flow, devices, gateway, mqtt, notifier);
+        var analytics = new AnalyticsReportService(db, events);
+        var hub = new StorageAndHubService(db, mqtt, events);
+        return (events, auth, devices, flow, sensors, analytics, hub, gateway, handler, notifier);
+    }
+
+    [Fact]
+    public async Task CleanStartup_HasZeroRooms_ZeroFakeDevices_And_TwoCleanRoles()
+    {
+        await using var db = await TestDbFactory.CreateCleanSeededAsync();
+        Assert.Empty(await db.Rooms.ToListAsync());
+        Assert.Empty(await db.Devices.ToListAsync());
+        Assert.Empty(await db.Sensors.ToListAsync());
+        Assert.Empty(await db.SensorReadings.ToListAsync());
+        Assert.Empty(await db.EnergyMetrics.ToListAsync());
+        Assert.Empty(await db.AutomationScenarios.ToListAsync());
+        Assert.Equal(2, await db.Users.CountAsync());
+    }
+
+    [Fact]
+    public async Task RealDeviceDrivers_Shelly_Tasmota_ESPHome_And_JsonPath_Work()
+    {
+        await using var db = await TestDbFactory.CreateCleanSeededAsync();
+        var (_, _, devices, _, _, _, _, _, http, _) = CreateServices(db);
+        var room = await devices.CreateRoomAsync(new RoomCreateDto("Гостиная", 1), 1);
+
+        // 1. Shelly Gen2 RPC
+        var shelly = await devices.CreateDeviceAsync(new DeviceCreateUpdateDto(
+            "Реле Shelly Plus 1PM", room.Id, DeviceCategory.Outlet, false, false, 0m,
+            Protocol: "Shelly", EndpointAddress: "http://192.168.1.50", SettingsJson: "{\"generation\":\"gen2\",\"channel\":\"0\"}"), 1);
+        Assert.True(shelly.IsOnline);
+
+        var (okOn, _, updated) = await devices.ExecuteCommandAsync(shelly.Id, new DeviceCommandDto("turn_on"), 1);
+        Assert.True(okOn);
+        Assert.Equal(42.5m, updated!.CurrentPowerWatts); // real apower parsed from Shelly JSON response!
+        Assert.Contains(http.CapturedRequests, r => r.Url == "http://192.168.1.50/rpc/Switch.Set?id=0&on=true");
+
+        // 2. Tasmota HTTP
+        var tasmota = await devices.CreateDeviceAsync(new DeviceCreateUpdateDto(
+            "Лампа Tasmota", room.Id, DeviceCategory.Lighting, true, false, 15m,
+            Protocol: "Tasmota", EndpointAddress: "http://192.168.1.55", SettingsJson: "{\"relayIndex\":\"1\"}"), 1);
+        await devices.ExecuteCommandAsync(tasmota.Id, new DeviceCommandDto("set_light", Brightness: 70), 1);
+        Assert.Contains(http.CapturedRequests, r => r.Url == "http://192.168.1.55/cm?cmnd=Dimmer%2070");
+
+        // 3. Unreachable device returns genuine offline error
+        http.Responder = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        var (okFail, errMsg, devFail) = await devices.ExecuteCommandAsync(shelly.Id, new DeviceCommandDto("turn_off"), 1);
+        Assert.False(okFail);
+        Assert.Contains("503", errMsg);
+        Assert.False(devFail!.IsOnline);
+        Assert.Equal(DeviceStatus.Unavailable, devFail.Status);
+
+        // 4. Nested JSONPath extraction (e.g. Open-Meteo / Shelly / Tasmota)
+        var sampleJson = "{\"current\":{\"temperature_2m\":18.6},\"AM2301\":{\"Humidity\":54.2}}";
+        Assert.Equal(18.6m, RealDeviceGateway.ExtractNumericValue(sampleJson, "current.temperature_2m"));
+        Assert.Equal(54.2m, RealDeviceGateway.ExtractNumericValue(sampleJson, "AM2301.Humidity"));
+    }
+
+    [Fact]
+    public async Task RealSensorWebhook_Deduplication_VisualFlowBranching_And_RecorderPurge()
+    {
+        await using var db = await TestDbFactory.CreateCleanSeededAsync();
+        var (_, _, devices, flow, sensors, _, hub, _, _, _) = CreateServices(db);
+        var room = await devices.CreateRoomAsync(new RoomCreateDto("Прихожая", 1), 1);
+
+        var lamp = await devices.CreateDeviceAsync(new DeviceCreateUpdateDto(
+            "Свет прихожей", room.Id, DeviceCategory.Lighting, true, false, 20m,
+            "HttpWebhook", "http://192.168.1.80/light"), 1);
+
+        var motion = await sensors.CreateSensorAsync(new SensorCreateUpdateDto(
+            "ESP32 Движение", room.Id, SensorType.Motion, "событие", null, 0.5m, true, "Webhook", ""), 1);
+        var lux = await sensors.CreateSensorAsync(new SensorCreateUpdateDto(
+            "ESP32 Люксметр", room.Id, SensorType.Luminance, "лк", null, null, false, "Webhook", ""), 1);
+
+        Assert.False(string.IsNullOrWhiteSpace(motion.ApiKey));
+
+        // Create Node-RED scenario with conditional true/false branch
+        var graphJson = JsonSerializer.Serialize(new
+        {
+            nodes = new object[]
+            {
+                new { id = "n1", type = "trigger_sensor", label = "Движение", x = 50, y = 100, config = new Dictionary<string, object?> { ["sensorId"] = motion.Id, ["operator"] = ">=", ["threshold"] = 1 } },
+                new { id = "n2", type = "cond_threshold", label = "Темно < 150?", x = 300, y = 100, config = new Dictionary<string, object?> { ["sensorId"] = lux.Id, ["operator"] = "<", ["threshold"] = 150 } },
+                new { id = "n3", type = "action_light", label = "Вкл свет", x = 560, y = 50, config = new Dictionary<string, object?> { ["deviceId"] = lamp.Id, ["command"] = "turn_on", ["brightness"] = 90 } },
+                new { id = "n4", type = "action_log", label = "Свет не нужен", x = 560, y = 170, config = new Dictionary<string, object?> { ["title"] = "Пропущено", ["message"] = "Достаточно светло" } }
+            },
+            edges = new object[]
+            {
+                new { id = "e1", source = "n1", sourcePort = "out", target = "n2" },
+                new { id = "e2", source = "n2", sourcePort = "true", target = "n3" },
+                new { id = "e3", source = "n2", sourcePort = "false", target = "n4" }
+            }
+        });
+        await flow.SaveScenarioAsync(new ScenarioSaveDto(null, "Автосвет", "", ScenarioTriggerType.SensorEvent, null, true, graphJson), 1);
+
+        // Push real webhook readings via ApiKey + verify deduplication (two identical lux readings -> only 1 row persisted!)
+        await sensors.RecordReadingByApiKeyAsync(lux.ApiKey, 80m, triggerScenarios: false);
+        await sensors.RecordReadingByApiKeyAsync(lux.ApiKey, 80m, triggerScenarios: false);
+        Assert.Equal(1, await db.SensorReadings.CountAsync(r => r.SensorId == lux.Id));
+
+        // Push motion via ApiKey -> TRUE branch turns lamp ON!
+        var (_, _, flowsDark) = await sensors.RecordReadingByApiKeyAsync(motion.ApiKey, 1m, triggerScenarios: true);
+        Assert.Single(flowsDark);
+        Assert.Contains(flowsDark[0].Steps, s => s.NodeType == "cond_threshold" && s.Status == "true");
+        Assert.Equal(DeviceStatus.On, (await db.Devices.AsNoTracking().FirstAsync(d => d.Id == lamp.Id)).Status);
+
+        // Recorder Purge removes readings older than RetentionDays
+        db.SensorReadings.Add(new SensorReading { SensorId = lux.Id, Value = 55m, RecordedAt = DateTimeOffset.UtcNow.AddDays(-25) });
+        await db.SaveChangesAsync();
+        var purged = await hub.PurgeExpiredDataAsync(1);
+        Assert.Equal(1, purged.DeletedReadings);
+    }
+
+    [Fact]
+    public async Task Analytics_Excel_Csv_And_BackupRestore_Work()
+    {
+        await using var db = await TestDbFactory.CreateCleanSeededAsync();
+        var (events, _, devices, _, _, analytics, _, _, _, _) = CreateServices(db);
+        var room = await devices.CreateRoomAsync(new RoomCreateDto("Кухня", 1), 1);
+        await devices.CreateDeviceAsync(new DeviceCreateUpdateDto("Розетка Shelly", room.Id, DeviceCategory.Outlet, false, false, 100m, "Shelly", "http://192.168.1.50"), 1);
+
+        var xlsxBytes = await analytics.ExportExcelReportAsync();
+        using (var ms = new MemoryStream(xlsxBytes))
+        using (var wb = new XLWorkbook(ms))
+        {
+            Assert.Equal(5, wb.Worksheets.Count);
+            Assert.NotNull(wb.Worksheet("Устройства"));
+        }
+
+        var csvBytes = await analytics.ExportCsvReportAsync("devices");
+        Assert.Equal(0xEF, csvBytes[0]);
+        Assert.Contains("Розетка Shelly", Encoding.UTF8.GetString(csvBytes));
+
+        var tmpDir = Path.Combine(Path.GetTempPath(), "SmartHomeBackupV2_" + Guid.NewGuid());
+        try
+        {
+            var backupSvc = new BackupService(db, events, tmpDir, "InMemory");
+            var created = await backupSvc.CreateBackupAsync(1);
+            Assert.EndsWith(".json", created.FileName);
+            var (okRestore, _) = await backupSvc.RestoreFromJsonBackupAsync(created.FileName, 1);
+            Assert.True(okRestore);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+        }
+    }
+}

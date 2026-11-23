@@ -1,0 +1,182 @@
+@{
+    ViewData["Title"] = "Освещение и группы света";
+}
+
+<!-- Lighting Groups -->
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">💡 Группы освещения (синхронное управление)</h2>
+        <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="openGroupModal()">+ Новая группа</button>
+    </div>
+    <div class="sh-grid-auto" id="lightGroupsGrid"></div>
+</div>
+
+<!-- Individual Lights -->
+<h3 style="font-size:15px;font-weight:700;margin-bottom:12px;">Индивидуальные светильники</h3>
+<div class="sh-grid-auto" id="lightsGrid"></div>
+
+<!-- Create Light Group Modal -->
+<div class="sh-modal-backdrop" id="groupModal">
+    <div class="sh-modal">
+        <div class="sh-modal-header">
+            <strong>Создание группы освещения</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="closeGroupModal()">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <div class="mb-3"><label class="sh-label">Название группы</label><input id="grpName" class="sh-input" placeholder="Например: Ночная подсветка" /></div>
+            <div class="mb-3"><label class="sh-label">Описание</label><input id="grpDesc" class="sh-input" placeholder="Краткое описание зоны" /></div>
+            <div class="mb-2"><label class="sh-label">Выберите светильники</label><div id="grpDeviceChecks" style="display:flex;flex-direction:column;gap:6px;"></div></div>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn" onclick="closeGroupModal()">Отмена</button>
+            <button class="sh-btn sh-btn-primary" onclick="saveGroup()">Создать группу</button>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let lights = [];
+const isGuest = false;
+
+async function loadLighting() {
+  const [devs, groups] = await Promise.all([
+    SmartHome.api('/api/devices?category=Lighting'),
+    SmartHome.api('/api/light-groups')
+  ]);
+  lights = devs;
+
+  document.getElementById('lightGroupsGrid').innerHTML = groups.length ? groups.map(g => {
+    let ids = [];
+    try { ids = JSON.parse(g.deviceIdsJson || '[]'); } catch { }
+    return `
+    <div class="sh-card ${g.isOn ? 'sh-card-active' : ''}" style="background:var(--surface-2);">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
+        <div>
+          <div style="font-weight:700;">${SmartHome.esc(g.name)}</div>
+          <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(g.description)} (${ids.length} ламп)</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="sh-btn sh-btn-sm sh-btn-success" ${isGuest ? 'disabled' : ''} onclick="controlGroup(${g.id}, true, ${g.brightness}, ${g.colorTemperature})">Вкл</button>
+          <button class="sh-btn sh-btn-sm" ${isGuest ? 'disabled' : ''} onclick="controlGroup(${g.id}, false, ${g.brightness}, ${g.colorTemperature})">Выкл</button>
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);">
+          <span>Яркость группы</span><strong>${g.brightness}%</strong>
+        </div>
+        <input type="range" class="sh-range" min="10" max="100" value="${g.brightness}" ${isGuest ? 'disabled' : ''} onchange="controlGroup(${g.id}, true, Number(this.value), ${g.colorTemperature})" />
+      </div>
+    </div>`;
+  }).join('') : '<div style="grid-column:1/-1;color:var(--text-muted);font-size:13px;">Группы освещения еще не созданы.</div>';
+
+  document.getElementById('lightsGrid').innerHTML = lights.length ? lights.map(d => {
+    const isOn = d.status === 'On' && d.isOnline;
+    const br = d.brightness ?? 80;
+    const ct = d.colorTemperature ?? 4000;
+    const hex = d.colorHex || '#FFF3D6';
+    return `
+    <div class="sh-card ${isOn ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:36px;height:36px;border-radius:10px;background:${isOn ? hex : 'var(--surface-3)'};box-shadow:${isOn ? `0 0 18px ${hex}88` : 'none'};border:1px solid var(--border);display:flex;align-items:center;justify-content:center;">💡</div>
+          <div>
+            <div style="font-weight:700;">${SmartHome.esc(d.name)}</div>
+            <div style="font-size:11.5px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${d.currentPowerWatts} Вт</div>
+          </div>
+        </div>
+        <label class="sh-switch">
+          <input type="checkbox" ${isOn ? 'checked' : ''} ${(!d.canControl || !d.isOnline) ? 'disabled' : ''} onchange="setLight(${d.id}, this.checked ? 'turn_on' : 'turn_off', ${br}, ${ct}, '${hex}')" />
+          <span class="sh-switch-slider"></span>
+        </label>
+      </div>
+
+      <div class="mb-2">
+        <div style="display:flex;justify-content:space-between;font-size:12px;">
+          <span style="color:var(--text-muted);">Яркость</span>
+          <strong id="brVal_${d.id}">${br}%</strong>
+        </div>
+        <input type="range" class="sh-range" min="0" max="100" value="${br}" ${(!d.canControl || !d.isOnline) ? 'disabled' : ''}
+               oninput="document.getElementById('brVal_${d.id}').textContent=this.value+'%'"
+               onchange="setLight(${d.id}, 'set_light', Number(this.value), ${ct}, '${hex}')" />
+      </div>
+
+      <div class="mb-2">
+        <div style="display:flex;justify-content:space-between;font-size:12px;">
+          <span style="color:var(--text-muted);">Цветовая температура</span>
+          <strong id="ctVal_${d.id}">${ct} K</strong>
+        </div>
+        <input type="range" class="sh-range" min="2700" max="6500" step="100" value="${ct}" ${(!d.canControl || !d.isOnline) ? 'disabled' : ''}
+               oninput="document.getElementById('ctVal_${d.id}').textContent=this.value+' K'"
+               onchange="setLight(${d.id}, 'set_light', ${br}, Number(this.value), '${hex}')" />
+      </div>
+
+      ${d.supportsColor ? `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+        <span style="font-size:12px;color:var(--text-muted);">RGB-оттенок</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          ${['#FFF3D6','#FFB347','#3B82F6','#A855F7','#10B981'].map(col => `
+            <button style="width:20px;height:20px;border-radius:50%;border:1px solid var(--border);background:${col};cursor:pointer;" ${(!d.canControl || !d.isOnline) ? 'disabled' : ''} onclick="setLight(${d.id}, 'set_light', ${br}, ${ct}, '${col}')"></button>
+          `).join('')}
+          <input type="color" value="${hex}" ${(!d.canControl || !d.isOnline) ? 'disabled' : ''} style="width:28px;height:24px;border:none;background:none;cursor:pointer;" onchange="setLight(${d.id}, 'set_light', ${br}, ${ct}, this.value)" />
+        </div>
+      </div>` : ''}
+    </div>`;
+  }).join('') : '<div class="sh-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:28px;">Реальные светильники еще не подключены. Добавьте их в разделе <a href="/Home/Devices">«Устройства»</a> (Shelly / Tasmota / ESPHome / MQTT).</div>';
+}
+
+async function setLight(id, command, brightness, colorTemperature, colorHex) {
+  try {
+    const res = await SmartHome.api(`/api/devices/${id}/command`, {
+      method: 'POST',
+      body: { command, brightness, colorTemperature, colorHex }
+    });
+    SmartHome.toast('Освещение', res.message, 'success');
+    loadLighting();
+  } catch (e) {
+    SmartHome.toast('Ошибка', e.message, 'danger');
+    loadLighting();
+  }
+}
+
+async function controlGroup(id, isOn, brightness, colorTemperature) {
+  try {
+    await SmartHome.api(`/api/light-groups/${id}/control`, { method: 'POST', body: { isOn, brightness, colorTemperature } });
+    SmartHome.toast('Группа освещения', isOn ? `Включена (${brightness}%)` : 'Выключена', 'success');
+    loadLighting();
+  } catch (e) {
+    SmartHome.toast('Ошибка', e.message, 'danger');
+  }
+}
+
+function openGroupModal() {
+  document.getElementById('grpDeviceChecks').innerHTML = lights.map(d =>
+    `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" class="grp-chk" value="${d.id}" checked /> ${SmartHome.esc(d.name)} (${SmartHome.esc(d.roomName)})</label>`
+  ).join('');
+  document.getElementById('groupModal').classList.add('open');
+}
+function closeGroupModal() { document.getElementById('groupModal').classList.remove('open'); }
+
+async function saveGroup() {
+  const deviceIds = [...document.querySelectorAll('.grp-chk:checked')].map(c => Number(c.value));
+  const dto = {
+    name: document.getElementById('grpName').value,
+    description: document.getElementById('grpDesc').value,
+    deviceIds
+  };
+  try {
+    await SmartHome.api('/api/light-groups', { method: 'POST', body: dto });
+    closeGroupModal();
+    SmartHome.toast('Группа создана', dto.name, 'success');
+    loadLighting();
+  } catch (e) {
+    SmartHome.toast('Ошибка', e.message, 'danger');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadLighting();
+  SmartHome.on('deviceUpdated', () => loadLighting());
+});
+</script>
+}

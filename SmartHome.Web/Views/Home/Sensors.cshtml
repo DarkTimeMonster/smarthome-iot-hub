@@ -1,0 +1,559 @@
+@using SmartHome.Web.Extensions
+@{
+    ViewData["Title"] = "Датчики и телеметрия";
+    var canManage = User.IsAdminOrOwner();
+}
+
+<div class="sh-grid-2 mb-3">
+    <!-- History Chart -->
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📈 История показаний датчика</h2>
+            <select id="chartSensorSelect" class="sh-select" style="max-width:250px;" onchange="loadSensorChart()"></select>
+        </div>
+        <div style="height:250px;position:relative;">
+            <canvas id="sensorHistoryChart"></canvas>
+            <div id="chartEmptyHint" style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;color:var(--text-muted);text-align:center;padding:20px;">
+                Добавьте первый датчик (например, живую погоду за окном по вашему городу или Bluetooth-датчик) — здесь сразу появится реальный график.
+            </div>
+        </div>
+    </div>
+
+    <!-- Simple Quick-Connect Card -->
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">✨ Быстрое подключение датчиков</h2>
+            @if (canManage)
+            {
+                <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="openSensorWizard()">+ Добавить датчик</button>
+            }
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;">
+            <div class="sh-card-hover" style="padding:11px 13px;border-radius:10px;background:var(--surface-2);border-left:3px solid var(--accent);cursor:pointer;" onclick="@(canManage ? "openSensorWizard('weather')" : "")">
+                <strong>🌤️ Погода за окном (в 1 клик, реальные данные)</strong>
+                <div style="color:var(--text-muted);margin-top:3px;">Просто выберите ваш город — хаб сам будет получать реальную температуру или влажность воздуха.</div>
+            </div>
+            <div class="sh-card-hover" style="padding:11px 13px;border-radius:10px;background:var(--surface-2);border-left:3px solid var(--purple);cursor:pointer;" onclick="@(canManage ? "openSensorWizard('ble')" : "")">
+                <strong>🔵 Bluetooth-датчик рядом (Web Bluetooth)</strong>
+                <div style="color:var(--text-muted);margin-top:3px;">Находит реальные BLE-устройства рядом с компьютером и считывает их данные (например, заряд батареи).</div>
+            </div>
+            <div class="sh-card-hover" style="padding:11px 13px;border-radius:10px;background:var(--surface-2);border-left:3px solid var(--success);cursor:pointer;" onclick="@(canManage ? "openSensorWizard('advanced')" : "")">
+                <strong>⚙️ Умный датчик Wi-Fi / MQTT / ESP32 (для продвинутых)</strong>
+                <div style="color:var(--text-muted);margin-top:3px;">Shelly / Tasmota JSON, MQTT-топики Zigbee2MQTT или Push Webhook с готовым кодом для ESP32.</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Sensors Catalog -->
+<div class="sh-card">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">📋 Подключенные датчики</h2>
+        @if (canManage)
+        {
+            <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="openSensorWizard()">+ Добавить датчик</button>
+        }
+    </div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead>
+                <tr><th>Датчик</th><th>Помещение</th><th>Источник</th><th>Текущее значение</th><th>Пороги</th><th>Статус</th><th>Обновлено</th><th>Действия</th></tr>
+            </thead>
+            <tbody id="sensorsTableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Simplified Sensor Wizard Modal -->
+<div class="sh-modal-backdrop" id="sensorModal">
+    <div class="sh-modal" style="max-width:600px;">
+        <div class="sh-modal-header">
+            <strong id="senModalTitle">Добавление датчика</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="closeSensorModal()">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <!-- Mode Tabs -->
+            <div id="senModeTabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+                <button type="button" class="sh-btn sh-btn-sm" id="tabBtnWeather" onclick="switchSenTab('weather')">🌤️ Погода по городу</button>
+                <button type="button" class="sh-btn sh-btn-sm" id="tabBtnBle" onclick="switchSenTab('ble')">🔵 Bluetooth рядом</button>
+                <button type="button" class="sh-btn sh-btn-sm" id="tabBtnAdv" onclick="switchSenTab('advanced')">⚙️ Wi-Fi / MQTT / ESP32</button>
+            </div>
+
+            <!-- Easy Weather Panel -->
+            <div id="senTabWeather" style="display:none;padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:14px;">
+                <div class="sh-grid-2 mb-2">
+                    <div>
+                        <label class="sh-label">Выберите город</label>
+                        <select id="wCity" class="sh-select" onchange="applyWeatherChoice()">
+                            <option value="55.75,37.61,Москва">Москва</option>
+                            <option value="59.93,30.31,Санкт-Петербург">Санкт-Петербург</option>
+                            <option value="45.03,38.97,Краснодар">Краснодар</option>
+                            <option value="47.23,39.72,Ростов-на-Дону">Ростов-на-Дону</option>
+                            <option value="55.79,49.12,Казань">Казань</option>
+                            <option value="56.83,60.60,Екатеринбург">Екатеринбург</option>
+                            <option value="55.00,82.93,Новосибирск">Новосибирск</option>
+                            <option value="56.32,44.00,Нижний Новгород">Нижний Новгород</option>
+                            <option value="53.90,27.56,Минск">Минск</option>
+                            <option value="43.24,76.89,Алматы">Алматы</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="sh-label">Что измерять?</label>
+                        <select id="wMetric" class="sh-select" onchange="applyWeatherChoice()">
+                            <option value="temp">Температура воздуха (°C)</option>
+                            <option value="hum">Влажность воздуха (%)</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);">Реальные данные берутся напрямую с открытого метеосервера Open-Meteo каждые 2 минуты — никаких ключей не нужно!</div>
+            </div>
+
+            <!-- Easy Bluetooth Sensor Panel -->
+            <div id="senTabBle" style="display:none;padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:14px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <span style="font-size:12.5px;">Найдите реальное Bluetooth-устройство рядом и считайте его показание:</span>
+                    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="scanBluetoothSensor()">🔵 Найти по Bluetooth</button>
+                </div>
+                <div id="bleSenStatus" style="font-size:12px;color:var(--text-muted);margin-top:8px;">Работает в Chrome / Edge. Поддерживает чтение заряда батареи BLE и отправку в хаб.</div>
+            </div>
+
+            <input type="hidden" id="senId" />
+            <div class="sh-grid-2 mb-3">
+                <div><label class="sh-label">Название датчика</label><input id="senName" class="sh-input" placeholder="Например: Температура за окном" /></div>
+                <div>
+                    <label class="sh-label">Помещение</label>
+                    <div style="display:flex;gap:6px;">
+                        <select id="senRoom" class="sh-select"></select>
+                        <button type="button" class="sh-btn sh-btn-sm" onclick="toggleSenRoomBox()">+ Новая</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="senInlineRoomBox" style="display:none;padding:10px 12px;border-radius:10px;background:var(--warning-soft);border:1px solid rgba(245,158,11,.35);margin-bottom:12px;">
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Создайте комнату для датчика:</div>
+                <div style="display:flex;gap:6px;">
+                    <input id="senNewRoomName" class="sh-input" placeholder="Например: Балкон, Улица или Гостиная" />
+                    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="createRoomFromSensorModal()">Создать</button>
+                </div>
+            </div>
+
+            <!-- Advanced Protocol Fields (shown automatically in 'advanced' mode or expandable) -->
+            <details id="senAdvDetails" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface-2);margin-bottom:12px;">
+                <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--text-muted);">⚙️ Технические параметры (протокол, URL/MQTT, пороги)</summary>
+                <div style="margin-top:12px;">
+                    <div class="sh-grid-3 mb-2">
+                        <div>
+                            <label class="sh-label">Тип величины</label>
+                            <select id="senType" class="sh-select">
+                                <option value="Temperature">Температура (°C)</option>
+                                <option value="Humidity">Влажность (%)</option>
+                                <option value="Luminance">Освещенность (лк)</option>
+                                <option value="Motion">Движение</option>
+                                <option value="DoorContact">Открытие двери</option>
+                                <option value="WindowContact">Открытие окна</option>
+                                <option value="PowerMeter">Мощность (Вт)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="sh-label">Источник</label>
+                            <select id="senProto" class="sh-select" onchange="updateSensorSourceFields()">
+                                <option value="HttpPoll">HTTP JSON Опрос</option>
+                                <option value="MQTT">MQTT Топик</option>
+                                <option value="Webhook">Push Webhook (ESP32)</option>
+                            </select>
+                        </div>
+                        <div><label class="sh-label">Ед. изм.</label><input id="senUnit" class="sh-input" placeholder="°C / %" /></div>
+                    </div>
+
+                    <div id="senSourceBox" class="mb-2">
+                        <div class="mb-2">
+                            <label class="sh-label" id="senAddrLabel">URL JSON API</label>
+                            <input id="senAddr" class="sh-input" />
+                        </div>
+                        <div class="sh-grid-2 mb-2">
+                            <div><label class="sh-label">JSON-путь (JsonPath)</label><input id="senJsonPath" class="sh-input" placeholder="current.temperature_2m" /></div>
+                            <div id="senPollWrap"><label class="sh-label">Опрос (сек.)</label><input id="senPollSec" type="number" min="10" max="3600" class="sh-input" value="120" /></div>
+                        </div>
+                        <div id="senHttpTestRow" style="display:flex;align-items:center;gap:10px;margin-top:6px;">
+                            <button type="button" class="sh-btn sh-btn-sm" onclick="testHttpSensor()">🔍 Проверить ответ</button>
+                            <span id="senHttpTestRes" style="font-size:12px;color:var(--text-muted);"></span>
+                        </div>
+                    </div>
+
+                    <div class="sh-grid-2 mb-2">
+                        <div><label class="sh-label">Мин. порог тревоги</label><input id="senMin" type="number" step="0.1" class="sh-input" placeholder="Не задан" /></div>
+                        <div><label class="sh-label">Макс. порог тревоги</label><input id="senMax" type="number" step="0.1" class="sh-input" placeholder="Не задан" /></div>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;"><input type="checkbox" id="senSec" /> Охранный датчик (тревога в режиме охраны)</label>
+                </div>
+            </details>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn" onclick="closeSensorModal()">Отмена</button>
+            <button class="sh-btn sh-btn-primary" onclick="saveSensor()">Подключить датчик</button>
+        </div>
+    </div>
+</div>
+
+<!-- API Key & ESP32 Snippet Modal -->
+<div class="sh-modal-backdrop" id="apiSnippetModal">
+    <div class="sh-modal" style="max-width:620px;">
+        <div class="sh-modal-header">
+            <strong id="snipTitle">Код подключения датчика (ESP32 / Webhook)</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="document.getElementById('apiSnippetModal').classList.remove('open')">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <div class="mb-3">
+                <label class="sh-label">Секретный ключ датчика (X-Sensor-Key)</label>
+                <input id="snipKey" class="sh-input" readonly style="font-family:monospace;" />
+            </div>
+            <div class="mb-3">
+                <label class="sh-label">Отправка через curl:</label>
+                <pre id="snipCurl" style="padding:10px;border-radius:9px;background:var(--surface-2);font-size:11.5px;overflow-x:auto;margin:0;"></pre>
+            </div>
+            <div>
+                <label class="sh-label">Код для ESP32 (Arduino C++):</label>
+                <pre id="snipEsp32" style="padding:10px;border-radius:9px;background:var(--surface-2);font-size:11.5px;overflow-x:auto;margin:0;"></pre>
+            </div>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn sh-btn-primary" onclick="document.getElementById('apiSnippetModal').classList.remove('open')">Закрыть</button>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const canManage = @(canManage ? "true" : "false");
+let sensorsList = [];
+let roomsList = [];
+let historyChart = null;
+let pendingBleReading = null;
+
+async function refreshSensorRooms(selectId = null) {
+  roomsList = await SmartHome.api('/api/rooms');
+  const rSel = document.getElementById('senRoom');
+  if (!roomsList.length) {
+    rSel.innerHTML = '<option value="">— Сначала создайте комнату —</option>';
+  } else {
+    rSel.innerHTML = roomsList.map(r => `<option value="${r.id}">${SmartHome.esc(r.name)}</option>`).join('');
+    if (selectId) rSel.value = String(selectId);
+  }
+}
+
+function toggleSenRoomBox(forceOpen = null) {
+  const box = document.getElementById('senInlineRoomBox');
+  const show = forceOpen !== null ? forceOpen : (box.style.display === 'none');
+  box.style.display = show ? 'block' : 'none';
+  if (show) document.getElementById('senNewRoomName').focus();
+}
+
+async function createRoomFromSensorModal() {
+  const inp = document.getElementById('senNewRoomName');
+  const name = inp.value.trim();
+  if (!name) return;
+  try {
+    const created = await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor: 1 } });
+    inp.value = '';
+    await refreshSensorRooms(created.id);
+    toggleSenRoomBox(false);
+    SmartHome.toast('Комната создана', created.name, 'success');
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function initSensors() {
+  await refreshSensorRooms();
+  await loadSensors(true);
+}
+
+async function loadSensors(initSelects = false) {
+  sensorsList = await SmartHome.api('/api/sensors');
+  const cSel = document.getElementById('chartSensorSelect');
+  const prevChartId = cSel.value;
+
+  if (!sensorsList.length) {
+    cSel.innerHTML = '<option value="">Нет датчиков</option>';
+    document.getElementById('chartEmptyHint').style.display = 'flex';
+    if (historyChart) { historyChart.destroy(); historyChart = null; }
+    document.getElementById('sensorsTableBody').innerHTML = `
+      <tr><td colspan="8" style="text-align:center;padding:28px;color:var(--text-muted);">
+        Датчики еще не подключены. Нажмите <strong>«🌤️ Погода за окном»</strong> выше — это займет 2 клика и сразу даст живые реальные данные!
+      </td></tr>`;
+    return;
+  }
+
+  document.getElementById('chartEmptyHint').style.display = 'none';
+  cSel.innerHTML = sensorsList.map(s => `<option value="${s.id}">${SmartHome.esc(s.name)} (${s.isOnline ? s.currentValue + ' ' + SmartHome.esc(s.unit) : 'ожидание'})</option>`).join('');
+  if (prevChartId && sensorsList.some(s => String(s.id) === prevChartId)) cSel.value = prevChartId;
+  if (initSelects) await loadSensorChart();
+
+  document.getElementById('sensorsTableBody').innerHTML = sensorsList.map(s => `
+    <tr>
+      <td><strong>${SmartHome.esc(s.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${SmartHome.sensorTypeRu(s.type)}</div></td>
+      <td>${SmartHome.esc(s.roomName)}</td>
+      <td><span class="sh-pill sh-pill-accent">${SmartHome.esc(s.sourceProtocol)}</span></td>
+      <td><strong>${s.isOnline ? `${s.currentValue} ${SmartHome.esc(s.unit)}` : '—'}</strong></td>
+      <td style="color:var(--text-muted);">${s.minThreshold ?? '—'} .. ${s.maxThreshold ?? '—'}</td>
+      <td><span class="sh-pill ${!s.isOnline ? 'sh-pill-warning' : (s.isTriggered ? 'sh-pill-danger' : 'sh-pill-success')}">${!s.isOnline ? 'Ожидание' : (s.isTriggered ? 'Отклонение' : 'Норма')}</span></td>
+      <td style="font-size:12px;color:var(--text-muted);">${SmartHome.fmtTime(s.lastUpdatedAt)}</td>
+      <td style="display:flex;gap:5px;flex-wrap:wrap;">
+        ${s.sourceProtocol === 'HttpPoll' ? `<button class="sh-btn sh-btn-sm" onclick="pollNow(${s.id})">↻ Обновить</button>` : ''}
+        ${canManage && s.apiKey ? `<button class="sh-btn sh-btn-sm" onclick="showSnippet(${s.id})">API</button>` : ''}
+        ${canManage ? `<button class="sh-btn sh-btn-sm" onclick="editSensor(${s.id})">Настр.</button>` : ''}
+        ${canManage ? `<button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteSensor(${s.id}, '${SmartHome.esc(s.name)}')">✕</button>` : ''}
+      </td>
+    </tr>`).join('');
+}
+
+async function loadSensorChart() {
+  const id = Number(document.getElementById('chartSensorSelect').value);
+  if (!id) return;
+  const s = sensorsList.find(x => x.id === id);
+  const hist = await SmartHome.api(`/api/sensors/${id}/history?hours=24`);
+  const ctx = document.getElementById('sensorHistoryChart');
+  if (historyChart) historyChart.destroy();
+  historyChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: hist.map(h => h.label),
+      datasets: [{
+        label: s ? `${s.name} (${s.unit})` : 'Показания',
+        data: hist.map(h => h.value),
+        borderColor: '#10b981',
+        backgroundColor: 'rgba(16, 185, 129, 0.16)',
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.08)' } },
+        y: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.12)' } }
+      }
+    }
+  });
+}
+
+function openSensorWizard(mode = 'weather') {
+  pendingBleReading = null;
+  document.getElementById('senModalTitle').textContent = 'Подключение реального датчика';
+  document.getElementById('senId').value = '';
+  document.getElementById('senModeTabs').style.display = 'flex';
+  document.getElementById('senMin').value = '';
+  document.getElementById('senMax').value = '';
+  document.getElementById('senSec').checked = false;
+  switchSenTab(mode);
+  toggleSenRoomBox(roomsList.length === 0);
+  document.getElementById('sensorModal').classList.add('open');
+}
+
+function switchSenTab(mode) {
+  ['tabBtnWeather', 'tabBtnBle', 'tabBtnAdv'].forEach(id => document.getElementById(id).classList.remove('sh-btn-primary'));
+  document.getElementById('senTabWeather').style.display = mode === 'weather' ? 'block' : 'none';
+  document.getElementById('senTabBle').style.display = mode === 'ble' ? 'block' : 'none';
+  document.getElementById('senAdvDetails').open = mode === 'advanced';
+
+  if (mode === 'weather') {
+    document.getElementById('tabBtnWeather').classList.add('sh-btn-primary');
+    applyWeatherChoice();
+  } else if (mode === 'ble') {
+    document.getElementById('tabBtnBle').classList.add('sh-btn-primary');
+    document.getElementById('senProto').value = 'Webhook';
+    document.getElementById('senType').value = 'Humidity';
+    document.getElementById('senUnit').value = '%';
+    updateSensorSourceFields();
+  } else {
+    document.getElementById('tabBtnAdv').classList.add('sh-btn-primary');
+    document.getElementById('senName').value = '';
+    document.getElementById('senAddr').value = '';
+    document.getElementById('senJsonPath').value = '';
+    updateSensorSourceFields();
+  }
+}
+
+function applyWeatherChoice() {
+  const [lat, lon, city] = document.getElementById('wCity').value.split(',');
+  const metric = document.getElementById('wMetric').value;
+  if (metric === 'hum') {
+    document.getElementById('senName').value = `Влажность (${city})`;
+    document.getElementById('senType').value = 'Humidity';
+    document.getElementById('senUnit').value = '%';
+    document.getElementById('senAddr').value = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=relative_humidity_2m`;
+    document.getElementById('senJsonPath').value = 'current.relative_humidity_2m';
+  } else {
+    document.getElementById('senName').value = `Температура (${city})`;
+    document.getElementById('senType').value = 'Temperature';
+    document.getElementById('senUnit').value = '°C';
+    document.getElementById('senAddr').value = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m`;
+    document.getElementById('senJsonPath').value = 'current.temperature_2m';
+  }
+  document.getElementById('senProto').value = 'HttpPoll';
+  document.getElementById('senPollSec').value = '120';
+  updateSensorSourceFields();
+}
+
+async function scanBluetoothSensor() {
+  const st = document.getElementById('bleSenStatus');
+  if (!navigator.bluetooth) {
+    st.innerHTML = '<span style="color:var(--warning);">Web Bluetooth поддерживается в Chrome / Edge.</span>';
+    return;
+  }
+  st.textContent = '🔵 Выберите Bluetooth-устройство в системном окне...';
+  try {
+    const dev = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: ['battery_service', 'environmental_sensing']
+    });
+    let val = null;
+    try {
+      const srv = await dev.gatt.connect();
+      const svc = await srv.getPrimaryService('battery_service');
+      const ch = await svc.getCharacteristic('battery_level');
+      val = (await ch.readValue()).getUint8(0);
+      dev.gatt.disconnect();
+    } catch { }
+    document.getElementById('senName').value = `${dev.name || 'BLE-датчик'} (Заряд)`;
+    document.getElementById('senProto').value = 'Webhook';
+    document.getElementById('senUnit').value = '%';
+    pendingBleReading = val;
+    st.innerHTML = val != null
+      ? `<span style="color:var(--success);font-weight:700;">✓ Подключено «${SmartHome.esc(dev.name || dev.id)}», реальный заряд: ${val}%! Нажмите «Подключить датчик».</span>`
+      : `<span style="color:var(--accent);">Найдено «${SmartHome.esc(dev.name || dev.id)}». Нажмите «Подключить датчик».</span>`;
+  } catch (e) {
+    st.textContent = 'Поиск отменен: ' + e.message;
+  }
+}
+
+function editSensor(id) {
+  const s = sensorsList.find(x => x.id === id);
+  if (!s) return;
+  pendingBleReading = null;
+  document.getElementById('senModalTitle').textContent = `Настройка: ${s.name}`;
+  document.getElementById('senModeTabs').style.display = 'none';
+  document.getElementById('senTabWeather').style.display = 'none';
+  document.getElementById('senTabBle').style.display = 'none';
+  document.getElementById('senAdvDetails').open = true;
+  document.getElementById('senId').value = s.id;
+  document.getElementById('senName').value = s.name;
+  document.getElementById('senRoom').value = s.roomId;
+  document.getElementById('senType').value = s.type;
+  document.getElementById('senUnit').value = s.unit;
+  document.getElementById('senProto').value = s.sourceProtocol;
+  document.getElementById('senAddr').value = s.sourceAddress || '';
+  document.getElementById('senJsonPath').value = s.jsonPath || '';
+  document.getElementById('senPollSec').value = s.pollIntervalSeconds || 60;
+  document.getElementById('senMin').value = s.minThreshold ?? '';
+  document.getElementById('senMax').value = s.maxThreshold ?? '';
+  document.getElementById('senSec').checked = !!s.isSecuritySensor;
+  updateSensorSourceFields();
+  document.getElementById('sensorModal').classList.add('open');
+}
+
+function updateSensorSourceFields() {
+  const proto = document.getElementById('senProto').value;
+  const box = document.getElementById('senSourceBox');
+  const lbl = document.getElementById('senAddrLabel');
+  const pollWrap = document.getElementById('senPollWrap');
+  const testRow = document.getElementById('senHttpTestRow');
+
+  if (proto === 'Webhook') { box.style.display = 'none'; }
+  else if (proto === 'MQTT') { box.style.display = 'block'; lbl.textContent = 'MQTT-топик'; pollWrap.style.display = 'none'; testRow.style.display = 'none'; }
+  else { box.style.display = 'block'; lbl.textContent = 'URL JSON API'; pollWrap.style.display = 'block'; testRow.style.display = 'flex'; }
+}
+
+async function testHttpSensor() {
+  const out = document.getElementById('senHttpTestRes');
+  out.textContent = 'Проверяю...';
+  try {
+    const res = await SmartHome.api('/api/sensors/test-http', {
+      method: 'POST',
+      body: { url: document.getElementById('senAddr').value, jsonPath: document.getElementById('senJsonPath').value || null }
+    });
+    out.innerHTML = res.ok
+      ? `<span style="color:var(--success);font-weight:700;">✓ Получено: ${res.value}</span>`
+      : `<span style="color:var(--danger);">✕ ${SmartHome.esc(res.message)}</span>`;
+  } catch (e) { out.innerHTML = `<span style="color:var(--danger);">${SmartHome.esc(e.message)}</span>`; }
+}
+
+async function pollNow(id) {
+  try {
+    const res = await SmartHome.api(`/api/sensors/${id}/poll`, { method: 'POST' });
+    SmartHome.toast(res.ok ? 'Данные обновлены' : 'Ошибка опроса', res.message, res.ok ? 'success' : 'danger');
+    await loadSensors(false);
+    await loadSensorChart();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+function showSnippet(id) {
+  const s = sensorsList.find(x => x.id === id);
+  if (!s) return;
+  const baseUrl = window.location.origin;
+  document.getElementById('snipTitle').textContent = `API датчика «${s.name}»`;
+  document.getElementById('snipKey').value = s.apiKey;
+  document.getElementById('snipCurl').textContent = `curl -X POST "${baseUrl}/api/ingest/telemetry" -H "Content-Type: application/json" -H "X-Sensor-Key: ${s.apiKey}" -d '{"value": 23.4}'`;
+  document.getElementById('snipEsp32').textContent = `HTTPClient http;\nhttp.begin("${baseUrl}/api/ingest/telemetry");\nhttp.addHeader("Content-Type", "application/json");\nhttp.addHeader("X-Sensor-Key", "${s.apiKey}");\nhttp.POST("{\\"value\\":" + String(val) + "}");\nhttp.end();`;
+  document.getElementById('apiSnippetModal').classList.add('open');
+}
+
+function closeSensorModal() { document.getElementById('sensorModal').classList.remove('open'); }
+
+async function saveSensor() {
+  const roomId = Number(document.getElementById('senRoom').value);
+  if (!roomId) {
+    toggleSenRoomBox(true);
+    SmartHome.toast('Сначала создайте комнату', 'Введите название комнаты выше и нажмите «Создать»', 'warning');
+    return;
+  }
+  const id = document.getElementById('senId').value;
+  const minRaw = document.getElementById('senMin').value;
+  const maxRaw = document.getElementById('senMax').value;
+  const dto = {
+    name: document.getElementById('senName').value,
+    roomId,
+    type: document.getElementById('senType').value,
+    unit: document.getElementById('senUnit').value,
+    sourceProtocol: document.getElementById('senProto').value,
+    sourceAddress: document.getElementById('senAddr').value,
+    jsonPath: document.getElementById('senJsonPath').value || null,
+    pollIntervalSeconds: Number(document.getElementById('senPollSec').value) || 120,
+    minThreshold: minRaw === '' ? null : Number(minRaw),
+    maxThreshold: maxRaw === '' ? null : Number(maxRaw),
+    isSecuritySensor: document.getElementById('senSec').checked
+  };
+  try {
+    let saved;
+    if (id) saved = await SmartHome.api(`/api/sensors/${id}`, { method: 'PUT', body: dto });
+    else saved = await SmartHome.api('/api/sensors', { method: 'POST', body: dto });
+
+    // If we just read a real value via Web Bluetooth, push it immediately via the real Webhook API!
+    if (!id && pendingBleReading !== null && saved?.apiKey) {
+      await SmartHome.api('/api/ingest/telemetry', {
+        method: 'POST',
+        headers: { 'X-Sensor-Key': saved.apiKey },
+        body: { value: pendingBleReading }
+      });
+    }
+
+    closeSensorModal();
+    SmartHome.toast('Датчик подключен', dto.name, 'success');
+    await loadSensors(true);
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function deleteSensor(id, name) {
+  if (!confirm(`Удалить датчик «${name}»?`)) return;
+  try {
+    await SmartHome.api(`/api/sensors/${id}`, { method: 'DELETE' });
+    SmartHome.toast('Датчик удален', name, 'warning');
+    await loadSensors(true);
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initSensors();
+  SmartHome.on('sensorUpdated', () => { loadSensors(false); loadSensorChart(); });
+});
+</script>
+}

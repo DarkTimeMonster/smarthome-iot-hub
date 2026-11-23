@@ -1,0 +1,328 @@
+using System.Text;
+using ClosedXML.Excel;
+using Microsoft.EntityFrameworkCore;
+using SmartHome.Application.DTOs;
+using SmartHome.DAL;
+using SmartHome.Domain.Enums;
+
+namespace SmartHome.Application.Services;
+
+public class AnalyticsReportService
+{
+    private readonly SmartHomeDbContext _db;
+    private readonly EventAndNotificationService _events;
+
+    public AnalyticsReportService(SmartHomeDbContext db, EventAndNotificationService events)
+    {
+        _db = db;
+        _events = events;
+    }
+
+    public async Task<DashboardSummaryDto> GetDashboardSummaryAsync(
+        UserRole role,
+        DateTimeOffset? lastNotifReadAt,
+        bool securityAlertsOnly,
+        CancellationToken ct = default)
+    {
+        var devices = await _db.Devices.AsNoTracking().ToListAsync(ct);
+        var sensors = await _db.Sensors.AsNoTracking().ToListAsync(ct);
+        var activeScenarios = await _db.AutomationScenarios.CountAsync(s => s.IsEnabled, ct);
+        var sec = await _db.SecurityStates.AsNoTracking().OrderByDescending(s => s.Id).FirstOrDefaultAsync(ct);
+        var (unread, _) = await _events.GetAlertsAsync(role, lastNotifReadAt, securityAlertsOnly, ct);
+
+        var tempSensors = sensors.Where(s => s.Type == SensorType.Temperature && s.IsOnline).ToList();
+        var humSensors = sensors.Where(s => s.Type == SensorType.Humidity && s.IsOnline).ToList();
+
+        return new DashboardSummaryDto(
+            TotalDevices: devices.Count,
+            OnlineDevices: devices.Count(d => d.IsOnline),
+            ActiveDevices: devices.Count(d => d.Status == DeviceStatus.On && d.IsOnline),
+            OfflineDevices: devices.Count(d => !d.IsOnline || d.Status == DeviceStatus.Unavailable),
+            TotalSensors: sensors.Count,
+            ActiveScenarios: activeScenarios,
+            CurrentWatts: Math.Round(devices.Sum(d => d.CurrentPowerWatts), 1),
+            AvgTemperature: tempSensors.Count > 0 ? Math.Round(tempSensors.Average(s => s.CurrentValue), 1) : null,
+            AvgHumidity: humSensors.Count > 0 ? Math.Round(humSensors.Average(s => s.CurrentValue), 1) : null,
+            SecurityArmed: sec?.IsArmed ?? false,
+            SecurityMode: sec?.Mode ?? "Снято с охраны",
+            UnreadNotifications: unread);
+    }
+
+    public async Task<EnergySummaryDto> GetEnergyAnalyticsAsync(int hours = 24, CancellationToken ct = default)
+    {
+        var since = DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, 168));
+        var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().ToListAsync(ct);
+        var metrics = await _db.EnergyMetrics
+            .Include(m => m.Device).ThenInclude(d => d.Room)
+            .AsNoTracking()
+            .Where(m => m.RecordedAt >= since)
+            .ToListAsync(ct);
+
+        var currentTotalWatts = Math.Round(devices.Sum(d => d.CurrentPowerWatts), 1);
+        var totalKwh = Math.Round(metrics.Sum(m => m.ConsumedKwh), 3);
+        const decimal tariffRubPerKwh = 5.40m;
+        var dailyCost = Math.Round(totalKwh * tariffRubPerKwh, 2);
+
+        var byDevice = metrics
+            .GroupBy(m => new { m.DeviceId, m.Device.Name, m.Device.CurrentPowerWatts })
+            .Select(g =>
+            {
+                var kwh = Math.Round(g.Sum(x => x.ConsumedKwh), 3);
+                var share = totalKwh > 0 ? Math.Round(kwh / totalKwh * 100m, 1) : 0m;
+                return new EnergyByEntityDto(g.Key.DeviceId, g.Key.Name, g.Key.CurrentPowerWatts, kwh, share);
+            })
+            .OrderByDescending(x => x.TotalKwh)
+            .ToList();
+
+        var byRoom = metrics
+            .GroupBy(m => new { m.Device.RoomId, m.Device.Room.Name })
+            .Select(g =>
+            {
+                var kwh = Math.Round(g.Sum(x => x.ConsumedKwh), 3);
+                var watts = Math.Round(devices.Where(d => d.RoomId == g.Key.RoomId).Sum(d => d.CurrentPowerWatts), 1);
+                var share = totalKwh > 0 ? Math.Round(kwh / totalKwh * 100m, 1) : 0m;
+                return new EnergyByEntityDto(g.Key.RoomId, g.Key.Name, watts, kwh, share);
+            })
+            .OrderByDescending(x => x.TotalKwh)
+            .ToList();
+
+        var hourly = metrics
+            .GroupBy(m => new DateTime(m.RecordedAt.Year, m.RecordedAt.Month, m.RecordedAt.Day, m.RecordedAt.Hour, 0, 0, DateTimeKind.Utc))
+            .OrderBy(g => g.Key)
+            .Select(g => new EnergyTimePointDto(
+                g.Key.ToLocalTime().ToString("HH:00"),
+                Math.Round(g.Sum(x => x.PowerWatts), 1),
+                Math.Round(g.Sum(x => x.ConsumedKwh), 3)))
+            .ToList();
+
+        var recs = BuildRecommendations(devices, byDevice, currentTotalWatts);
+        return new EnergySummaryDto(currentTotalWatts, totalKwh, dailyCost, byDevice, byRoom, hourly, recs);
+    }
+
+    private static List<string> BuildRecommendations(
+        List<Domain.Entities.Device> devices,
+        List<EnergyByEntityDto> byDevice,
+        decimal currentWatts)
+    {
+        var recs = new List<string>();
+        if (devices.Count == 0)
+        {
+            recs.Add("Подключите реальные умные розетки (Shelly PM, Tasmota, MQTT) или устройства с энергомониторингом для сбора статистики потребления.");
+            return recs;
+        }
+
+        var top = byDevice.FirstOrDefault();
+        if (top != null && top.SharePercent >= 25m)
+            recs.Add($"Наибольший потребитель — «{top.Name}» ({top.SharePercent:0.0}% от общего расхода). Настройте расписание или сценарий отключения.");
+
+        var brightLights = devices.Where(d => d.Category == DeviceCategory.Lighting && d.Status == DeviceStatus.On && (d.Brightness ?? 100) >= 85).ToList();
+        if (brightLights.Count > 0)
+            recs.Add($"Снижение яркости {brightLights.Count} светильников до 70% позволит сэкономить до 18% расхода на освещение.");
+
+        var activeOutlets = devices.Where(d => d.Category == DeviceCategory.Outlet && d.Status == DeviceStatus.On).ToList();
+        if (activeOutlets.Count > 0)
+            recs.Add($"Активны умные розетки ({string.Join(", ", activeOutlets.Select(o => o.Name))}). Привяжите их отключение к сценарию ухода из дома.");
+
+        if (currentWatts > 1500m)
+            recs.Add($"Текущая пиковая нагрузка {currentWatts:0} Вт превышает порог 1500 Вт.");
+
+        if (recs.Count == 0)
+            recs.Add("Текущее энергопотребление находится в оптимальном диапазоне.");
+
+        return recs;
+    }
+
+    public async Task<object> GetFullAnalyticsAsync(CancellationToken ct = default)
+    {
+        var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().ToListAsync(ct);
+        var sensors = await _db.Sensors.Include(s => s.Room).AsNoTracking().ToListAsync(ct);
+        var scenarios = await _db.AutomationScenarios.AsNoTracking().ToListAsync(ct);
+        var events = await _db.SystemEvents.AsNoTracking().OrderByDescending(e => e.CreatedAt).Take(500).ToListAsync(ct);
+        var energy = await GetEnergyAnalyticsAsync(24, ct);
+
+        var sensorTriggerStats = events
+            .Where(e => e.SensorId.HasValue)
+            .GroupBy(e => e.SensorId!.Value)
+            .Select(g =>
+            {
+                var s = sensors.FirstOrDefault(x => x.Id == g.Key);
+                return new { SensorId = g.Key, Name = s?.Name ?? $"Датчик #{g.Key}", Triggers = g.Count() };
+            })
+            .OrderByDescending(x => x.Triggers)
+            .ToList();
+
+        var faultReports = events
+            .Where(e => e.EventType == EventType.DeviceUnavailable || e.Severity == EventSeverity.Critical)
+            .Take(30)
+            .Select(e => new { e.Id, e.Title, e.Message, e.CreatedAt, EventType = e.EventType.ToString() })
+            .ToList();
+
+        return new
+        {
+            Energy = energy,
+            DevicesByCategory = devices.GroupBy(d => d.Category.ToString()).Select(g => new { Category = g.Key, Total = g.Count(), Online = g.Count(x => x.IsOnline), Active = g.Count(x => x.Status == DeviceStatus.On) }),
+            ScenariosStats = scenarios.Select(s => new { s.Id, s.Name, s.IsEnabled, s.ExecutionCount, s.LastStatus, s.LastExecutedAt }),
+            SensorTriggerStats = sensorTriggerStats,
+            FaultReports = faultReports,
+            EventsByType = events.GroupBy(e => e.EventType.ToString()).Select(g => new { EventType = g.Key, Count = g.Count() })
+        };
+    }
+
+    public async Task<byte[]> ExportExcelReportAsync(CancellationToken ct = default)
+    {
+        var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().OrderBy(d => d.Id).ToListAsync(ct);
+        var sensors = await _db.Sensors.Include(s => s.Room).AsNoTracking().OrderBy(s => s.Id).ToListAsync(ct);
+        var scenarios = await _db.AutomationScenarios.AsNoTracking().OrderBy(s => s.Id).ToListAsync(ct);
+        var events = await _db.SystemEvents.Include(e => e.Device).AsNoTracking().OrderByDescending(e => e.CreatedAt).Take(300).ToListAsync(ct);
+        var energy = await GetEnergyAnalyticsAsync(24, ct);
+
+        using var wb = new XLWorkbook();
+
+        var wsSum = wb.Worksheets.Add("Сводка");
+        wsSum.Cell(1, 1).Value = "Сводный отчет информационной системы «Умный дом»";
+        wsSum.Cell(1, 1).Style.Font.Bold = true;
+        wsSum.Cell(1, 1).Style.Font.FontSize = 14;
+        wsSum.Cell(2, 1).Value = $"Дата формирования: {DateTime.Now:dd.MM.yyyy HH:mm}";
+
+        var summaryRows = new (string K, object V)[]
+        {
+            ("Подключенных реальных устройств", devices.Count),
+            ("Устройств онлайн", devices.Count(d => d.IsOnline)),
+            ("Устройств активно (Вкл)", devices.Count(d => d.Status == DeviceStatus.On)),
+            ("Устройств недоступно", devices.Count(d => !d.IsOnline)),
+            ("Подключенных датчиков", sensors.Count),
+            ("Активных сценариев автоматизации", scenarios.Count(s => s.IsEnabled)),
+            ("Текущее энергопотребление (Вт)", energy.CurrentTotalWatts),
+            ("Потребление за 24 ч (кВт·ч)", energy.TotalKwh24h),
+            ("Расчетная стоимость за 24 ч (руб.)", energy.EstimatedDailyCostRub)
+        };
+        wsSum.Cell(4, 1).Value = "Показатель";
+        wsSum.Cell(4, 2).Value = "Значение";
+        wsSum.Range("A4:B4").Style.Font.Bold = true;
+        wsSum.Range("A4:B4").Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+        for (int i = 0; i < summaryRows.Length; i++)
+        {
+            wsSum.Cell(5 + i, 1).Value = summaryRows[i].K;
+            wsSum.Cell(5 + i, 2).Value = XLCellValue.FromObject(summaryRows[i].V);
+        }
+        wsSum.Columns().AdjustToContents();
+
+        var wsDev = wb.Worksheets.Add("Устройства");
+        string[] devHeaders = ["ID", "Название", "Помещение", "Категория", "Статус", "Онлайн", "Мощность (Вт)", "Протокол", "Адрес"];
+        for (int c = 0; c < devHeaders.Length; c++) wsDev.Cell(1, c + 1).Value = devHeaders[c];
+        wsDev.Range(1, 1, 1, devHeaders.Length).Style.Font.Bold = true;
+        wsDev.Range(1, 1, 1, devHeaders.Length).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+        for (int i = 0; i < devices.Count; i++)
+        {
+            var d = devices[i];
+            wsDev.Cell(i + 2, 1).Value = d.Id;
+            wsDev.Cell(i + 2, 2).Value = d.Name;
+            wsDev.Cell(i + 2, 3).Value = d.Room.Name;
+            wsDev.Cell(i + 2, 4).Value = d.Category.ToString();
+            wsDev.Cell(i + 2, 5).Value = d.Status.ToString();
+            wsDev.Cell(i + 2, 6).Value = d.IsOnline ? "Да" : "Нет";
+            wsDev.Cell(i + 2, 7).Value = d.CurrentPowerWatts;
+            wsDev.Cell(i + 2, 8).Value = d.Protocol;
+            wsDev.Cell(i + 2, 9).Value = d.EndpointAddress;
+        }
+        wsDev.Columns().AdjustToContents();
+
+        var wsSen = wb.Worksheets.Add("Датчики");
+        string[] senHeaders = ["ID", "Название", "Помещение", "Тип", "Источник", "Значение", "Ед.", "Мин. порог", "Макс. порог", "Тревога"];
+        for (int c = 0; c < senHeaders.Length; c++) wsSen.Cell(1, c + 1).Value = senHeaders[c];
+        wsSen.Range(1, 1, 1, senHeaders.Length).Style.Font.Bold = true;
+        wsSen.Range(1, 1, 1, senHeaders.Length).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+        for (int i = 0; i < sensors.Count; i++)
+        {
+            var s = sensors[i];
+            wsSen.Cell(i + 2, 1).Value = s.Id;
+            wsSen.Cell(i + 2, 2).Value = s.Name;
+            wsSen.Cell(i + 2, 3).Value = s.Room.Name;
+            wsSen.Cell(i + 2, 4).Value = s.Type.ToString();
+            wsSen.Cell(i + 2, 5).Value = s.SourceProtocol;
+            wsSen.Cell(i + 2, 6).Value = s.CurrentValue;
+            wsSen.Cell(i + 2, 7).Value = s.Unit;
+            wsSen.Cell(i + 2, 8).Value = s.MinThreshold?.ToString() ?? "—";
+            wsSen.Cell(i + 2, 9).Value = s.MaxThreshold?.ToString() ?? "—";
+            wsSen.Cell(i + 2, 10).Value = s.IsTriggered ? "Да" : "Нет";
+        }
+        wsSen.Columns().AdjustToContents();
+
+        var wsEn = wb.Worksheets.Add("Энергопотребление");
+        string[] enHeaders = ["Устройство", "Текущая мощность (Вт)", "Расход за 24 ч (кВт·ч)", "Доля (%)"];
+        for (int c = 0; c < enHeaders.Length; c++) wsEn.Cell(1, c + 1).Value = enHeaders[c];
+        wsEn.Range(1, 1, 1, enHeaders.Length).Style.Font.Bold = true;
+        wsEn.Range(1, 1, 1, enHeaders.Length).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+        for (int i = 0; i < energy.ByDevice.Count; i++)
+        {
+            var e = energy.ByDevice[i];
+            wsEn.Cell(i + 2, 1).Value = e.Name;
+            wsEn.Cell(i + 2, 2).Value = e.PowerWatts;
+            wsEn.Cell(i + 2, 3).Value = e.TotalKwh;
+            wsEn.Cell(i + 2, 4).Value = e.SharePercent;
+        }
+        wsEn.Columns().AdjustToContents();
+
+        var wsEv = wb.Worksheets.Add("Журнал событий");
+        string[] evHeaders = ["Время", "Тип", "Уровень", "Заголовок", "Описание"];
+        for (int c = 0; c < evHeaders.Length; c++) wsEv.Cell(1, c + 1).Value = evHeaders[c];
+        wsEv.Range(1, 1, 1, evHeaders.Length).Style.Font.Bold = true;
+        wsEv.Range(1, 1, 1, evHeaders.Length).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
+        for (int i = 0; i < events.Count; i++)
+        {
+            var ev = events[i];
+            wsEv.Cell(i + 2, 1).Value = ev.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss");
+            wsEv.Cell(i + 2, 2).Value = ev.EventType.ToString();
+            wsEv.Cell(i + 2, 3).Value = ev.Severity.ToString();
+            wsEv.Cell(i + 2, 4).Value = ev.Title;
+            wsEv.Cell(i + 2, 5).Value = ev.Message;
+        }
+        wsEv.Columns().AdjustToContents();
+
+        using var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        return ms.ToArray();
+    }
+
+    public async Task<byte[]> ExportCsvReportAsync(string section = "events", CancellationToken ct = default)
+    {
+        var sb = new StringBuilder();
+        switch (section.ToLowerInvariant())
+        {
+            case "devices":
+                sb.AppendLine("ID;Название;Помещение;Категория;Статус;Онлайн;Мощность (Вт);Протокол;Адрес");
+                var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().OrderBy(d => d.Id).ToListAsync(ct);
+                foreach (var d in devices)
+                    sb.AppendLine($"{d.Id};{CsvEsc(d.Name)};{CsvEsc(d.Room.Name)};{d.Category};{d.Status};{(d.IsOnline ? "Да" : "Нет")};{d.CurrentPowerWatts};{CsvEsc(d.Protocol)};{CsvEsc(d.EndpointAddress)}");
+                break;
+
+            case "energy":
+                sb.AppendLine("Устройство;Текущая мощность (Вт);Расход за 24 ч (кВт·ч);Доля (%)");
+                var energy = await GetEnergyAnalyticsAsync(24, ct);
+                foreach (var e in energy.ByDevice)
+                    sb.AppendLine($"{CsvEsc(e.Name)};{e.PowerWatts};{e.TotalKwh};{e.SharePercent}");
+                break;
+
+            default:
+                sb.AppendLine("Время;Тип события;Уровень;Заголовок;Описание");
+                var events = await _db.SystemEvents.AsNoTracking().OrderByDescending(e => e.CreatedAt).Take(500).ToListAsync(ct);
+                foreach (var ev in events)
+                    sb.AppendLine($"{ev.CreatedAt.ToLocalTime():dd.MM.yyyy HH:mm:ss};{ev.EventType};{ev.Severity};{CsvEsc(ev.Title)};{CsvEsc(ev.Message)}");
+                break;
+        }
+
+        var preamble = Encoding.UTF8.GetPreamble();
+        var body = Encoding.UTF8.GetBytes(sb.ToString());
+        var result = new byte[preamble.Length + body.Length];
+        Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length);
+        Buffer.BlockCopy(body, 0, result, preamble.Length, body.Length);
+        return result;
+    }
+
+    private static string CsvEsc(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        var clean = s.Replace("\"", "\"\"").Replace("\r", " ").Replace("\n", " ");
+        return clean.Contains(';') || clean.Contains('"') ? $"\"{clean}\"" : clean;
+    }
+}

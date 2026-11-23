@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/Backups/
+.git/
+.github/
+.vs/
+.vscode/
+SmartHome.Tests/
+*.user
+*.suo
+*.log

@@ -1,0 +1,14 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+
+# Runtime backups & local secrets
+SmartHome.Web/Backups/
+appsettings.Production.json
+.env
+*.log

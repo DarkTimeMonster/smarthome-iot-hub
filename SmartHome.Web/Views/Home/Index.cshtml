@@ -1,0 +1,279 @@
+﻿@using SmartHome.Web.Extensions
+@{
+    ViewData["Title"] = "Обзор (Dashboard)";
+    var canManage = User.IsAdmin();
+}
+
+<div class="sh-kpi-grid" id="dashKpis">
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--accent-soft);color:var(--accent);">🔌</div><div><div class="sh-kpi-label">Устройства онлайн</div><div class="sh-kpi-value" id="kpiOnline">—</div><div class="sh-kpi-sub" id="kpiActiveSub">Загрузка...</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--warning-soft);color:var(--warning);">⚡</div><div><div class="sh-kpi-label">Текущая мощность</div><div class="sh-kpi-value" id="kpiWatts">— Вт</div><div class="sh-kpi-sub" id="kpiKwhSub">За последние 24 ч</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--success-soft);color:var(--success);">🌡️</div><div><div class="sh-kpi-label">Микроклимат дома</div><div class="sh-kpi-value" id="kpiClimate">—</div><div class="sh-kpi-sub" id="kpiHumSub">Влажность: —</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--purple-soft);color:var(--purple);">🔀</div><div><div class="sh-kpi-label">Сценарии потоков</div><div class="sh-kpi-value" id="kpiScenarios">—</div><div class="sh-kpi-sub">Активных потоков</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--danger-soft);color:var(--danger);">🛡️</div><div><div class="sh-kpi-label">Охрана дома</div><div class="sh-kpi-value" id="kpiSecurity" style="font-size:16px;">—</div><div class="sh-kpi-sub" id="kpiSensorsSub">Датчиков: —</div></div></div>
+</div>
+
+<!-- 3-Step Clean Start Checklist (Rooms -> Real Devices -> Sensors/Flows) -->
+<div class="sh-card mb-3" id="onboardingCard" style="display:none;border-color:var(--accent);">
+    <div class="sh-pill sh-pill-accent mb-2">Чистый старт • Соберите свой умный дом с нуля</div>
+    <h2 style="margin:0 0 8px;font-size:18px;">Добро пожаловать в SmartHome IoT Hub!</h2>
+    <p style="margin:0 0 14px;color:var(--text-muted);max-width:740px;">
+        Комнаты и устройства не создаются заранее — вы сами строите структуру своей квартиры или дома.
+    </p>
+
+    <div class="sh-grid-3">
+        <!-- Step 1: Create first room -->
+        <div style="padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);" id="onbStep1">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <strong>1. Создайте комнату</strong>
+                <span class="sh-pill" id="onbRoomBadge">0 комнат</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">Например: Гостиная, Спальня, Кухня или Рабочий стол.</div>
+            @if (canManage)
+            {
+                <div style="display:flex;gap:6px;">
+                    <input id="dashNewRoomName" class="sh-input" placeholder="Название комнаты..." />
+                    <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="createRoomFromDash()">Создать</button>
+                </div>
+            }
+        </div>
+
+        <!-- Step 2: Connect first real device -->
+        <div style="padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <strong>2. Подключите устройство</strong>
+                <span class="sh-pill" id="onbDevBadge">0 устр.</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">Поиск по Bluetooth, автопоиск в Wi-Fi (роутер, ТВ, лампа) или с телефона.</div>
+            @if (canManage)
+            {
+                <a asp-action="Devices" class="sh-btn sh-btn-primary sh-btn-sm">+ Добавить устройство</a>
+            }
+        </div>
+
+        <!-- Step 3: Sensors / Automation -->
+        <div style="padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <strong>3. Датчики и потоки</strong>
+                <span class="sh-pill" id="onbSenBadge">0 датч.</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">Погода за окном в 1 клик, Bluetooth/MQTT-датчик и сценарии Node-RED.</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                @if (canManage) { <a asp-action="Sensors" class="sh-btn sh-btn-success sh-btn-sm">+ Датчик</a> }
+                <a asp-action="Scenarios" class="sh-btn sh-btn-sm">Конструктор</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Quick Automation Scenarios -->
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">⚡ Сценарии автоматизации</h2>
+        <a asp-action="Scenarios" class="sh-btn sh-btn-primary sh-btn-sm">Открыть визуальный конструктор →</a>
+    </div>
+    <div id="dashScenarios" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+</div>
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🎛️ Подключенные устройства</h2>
+            <a asp-action="Devices" class="sh-btn sh-btn-sm">Все устройства</a>
+        </div>
+        <div id="dashDevices" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;"></div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📊 Динамика энергопотребления (24 ч)</h2>
+            <a asp-action="Energy" class="sh-btn sh-btn-sm">Подробнее</a>
+        </div>
+        <div style="height:240px;position:relative;">
+            <canvas id="dashEnergyChart"></canvas>
+            <div id="dashEnergyEmpty" style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;color:var(--text-muted);font-size:13px;text-align:center;">
+                Замеры мощности появятся после подключения и работы реальных устройств.
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="sh-grid-2">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📡 Реальные датчики</h2>
+            <a asp-action="Sensors" class="sh-btn sh-btn-sm">Все датчики</a>
+        </div>
+        <div id="dashSensors" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;"></div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📋 Последние события системы</h2>
+            <a asp-action="Events" class="sh-btn sh-btn-sm">Весь журнал</a>
+        </div>
+        <div id="dashEvents" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;"></div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let energyChart = null;
+
+async function loadDashboard() {
+  const [summary, rooms, devices, sensors, scenarios, energy, events] = await Promise.all([
+    SmartHome.api('/api/dashboard'),
+    SmartHome.api('/api/rooms'),
+    SmartHome.api('/api/devices'),
+    SmartHome.api('/api/sensors'),
+    SmartHome.api('/api/scenarios'),
+    SmartHome.api('/api/energy?hours=24'),
+    SmartHome.api('/api/events?limit=8')
+  ]);
+
+  const showOnboarding = rooms.length === 0 || (summary.totalDevices === 0 && summary.totalSensors === 0);
+  document.getElementById('onboardingCard').style.display = showOnboarding ? 'block' : 'none';
+  const rBadge = document.getElementById('onbRoomBadge');
+  rBadge.textContent = rooms.length > 0 ? `✓ ${rooms.length} комн.` : '0 комнат';
+  rBadge.className = 'sh-pill ' + (rooms.length > 0 ? 'sh-pill-success' : 'sh-pill-warning');
+  document.getElementById('onbDevBadge').textContent = `${summary.totalDevices} устр.`;
+  document.getElementById('onbSenBadge').textContent = `${summary.totalSensors} датч.`;
+
+  document.getElementById('kpiOnline').textContent = `${summary.onlineDevices} / ${summary.totalDevices}`;
+  document.getElementById('kpiActiveSub').textContent = `Комнат: ${rooms.length} • Активно: ${summary.activeDevices}`;
+  document.getElementById('kpiWatts').textContent = `${summary.currentWatts} Вт`;
+  document.getElementById('kpiKwhSub').textContent = `${energy.totalKwh24h} кВт·ч (~${energy.estimatedDailyCostRub} ₽)`;
+  document.getElementById('kpiClimate').textContent = summary.avgTemperature != null ? `${summary.avgTemperature} °C` : 'Нет датчиков';
+  document.getElementById('kpiHumSub').textContent = summary.avgHumidity != null ? `Средняя влажность: ${summary.avgHumidity}%` : 'Подключите датчик климата';
+  document.getElementById('kpiScenarios').textContent = summary.activeScenarios;
+  document.getElementById('kpiSecurity').innerHTML = `<span class="sh-pill ${summary.securityArmed ? 'sh-pill-danger' : 'sh-pill-success'}">${SmartHome.esc(summary.securityMode)}</span>`;
+  document.getElementById('kpiSensorsSub').textContent = `Подключено датчиков: ${summary.totalSensors}`;
+
+  document.getElementById('dashScenarios').innerHTML = scenarios.length
+    ? scenarios.map(s => `
+      <button class="sh-btn ${s.isEnabled ? '' : 'sh-btn-ghost'}" onclick="runPreset(${s.id}, '${SmartHome.esc(s.name)}')">
+        <span>▶</span><span>${SmartHome.esc(s.name)}</span>
+        ${s.scheduleTime ? `<span class="sh-pill sh-pill-accent" style="padding:1px 6px;font-size:10px;">${SmartHome.esc(s.scheduleTime)}</span>` : ''}
+      </button>`).join('')
+    : '<span style="color:var(--text-muted);font-size:13px;">Сценарии еще не созданы — откройте визуальный конструктор потоков.</span>';
+
+  document.getElementById('dashDevices').innerHTML = devices.length
+    ? devices.slice(0, 8).map(d => {
+        const isOn = d.status === 'On' && d.isOnline;
+        const isLock = d.category === 'Lock';
+        return `
+        <div class="sh-card ${isOn ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}" style="padding:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div>
+              <div style="font-weight:700;font-size:13px;">${SmartHome.esc(d.name)}</div>
+              <div style="font-size:11px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${SmartHome.esc(d.protocol)}</div>
+            </div>
+            <label class="sh-switch">
+              <input type="checkbox" ${isLock ? (d.isLocked ? 'checked' : '') : (isOn ? 'checked' : '')} ${!d.canControl ? 'disabled' : ''} onchange="quickToggle(${d.id}, ${isLock}, this.checked)" />
+              <span class="sh-switch-slider"></span>
+            </label>
+          </div>
+          <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+            <span class="sh-pill ${!d.isOnline ? 'sh-pill-danger' : (isOn ? 'sh-pill-success' : '')}" style="padding:2px 7px;font-size:10.5px;">
+              ${!d.isOnline ? 'Нет связи' : (isLock ? (d.isLocked ? 'Закрыт' : 'Открыт') : (isOn ? 'Включено' : 'Выключено'))}
+            </span>
+            <span style="color:var(--text-muted);">${d.currentPowerWatts > 0 ? d.currentPowerWatts + ' Вт' : SmartHome.categoryRu(d.category)}</span>
+          </div>
+        </div>`;
+      }).join('')
+    : '<div style="grid-column:1/-1;color:var(--text-muted);font-size:13px;padding:10px 0;">Устройства еще не подключены.</div>';
+
+  document.getElementById('dashSensors').innerHTML = sensors.length
+    ? sensors.map(s => `
+      <div style="padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid ${s.isTriggered ? 'var(--danger)' : 'var(--border)'};">
+        <div style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${SmartHome.esc(s.name)}</div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px;">
+          <strong style="font-size:17px;">${s.isOnline ? `${s.currentValue} <span style="font-size:11px;font-weight:500;color:var(--text-muted);">${SmartHome.esc(s.unit)}</span>` : '—'}</strong>
+          <span style="font-size:11px;color:${!s.isOnline ? 'var(--warning)' : (s.isTriggered ? 'var(--danger)' : 'var(--success)')};">${!s.isOnline ? 'Ожидание' : (s.isTriggered ? 'Отклонение' : 'Норма')}</span>
+        </div>
+      </div>`).join('')
+    : '<div style="grid-column:1/-1;color:var(--text-muted);font-size:13px;padding:10px 0;">Датчики еще не подключены.</div>';
+
+  document.getElementById('dashEvents').innerHTML = events.length
+    ? events.map(e => `
+      <div style="padding:9px 11px;border-radius:9px;background:var(--surface-2);border-left:3px solid ${e.severity==='Critical'?'var(--danger)':(e.severity==='Warning'?'var(--warning)':'var(--accent)')};">
+        <div style="display:flex;justify-content:space-between;gap:8px;">
+          <strong style="font-size:12.5px;">${SmartHome.esc(e.title)}</strong>
+          <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;">${SmartHome.fmtTime(e.createdAt)}</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">${SmartHome.esc(e.message)}</div>
+      </div>`).join('')
+    : '<div style="color:var(--text-muted);font-size:13px;">Событий пока нет.</div>';
+
+  const hasEnergy = energy.hourlyDynamics && energy.hourlyDynamics.length > 0;
+  document.getElementById('dashEnergyEmpty').style.display = hasEnergy ? 'none' : 'flex';
+  const ctx = document.getElementById('dashEnergyChart');
+  if (ctx && typeof Chart !== 'undefined') {
+    if (energyChart) energyChart.destroy();
+    if (hasEnergy) {
+      energyChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: energy.hourlyDynamics.map(p => p.label),
+          datasets: [{
+            label: 'Мощность (Вт)',
+            data: energy.hourlyDynamics.map(p => p.totalWatts),
+            borderColor: '#0ea5e9',
+            backgroundColor: 'rgba(14, 165, 233, 0.16)',
+            fill: true,
+            tension: 0.35,
+            pointRadius: 2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.08)' } },
+            y: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.12)' } }
+          }
+        }
+      });
+    }
+  }
+}
+
+async function createRoomFromDash() {
+  const inp = document.getElementById('dashNewRoomName');
+  const name = inp.value.trim();
+  if (!name) return;
+  try {
+    await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor: 1 } });
+    inp.value = '';
+    SmartHome.toast('Комната создана', `Теперь можно добавить в «${name}» устройства и датчики!`, 'success');
+    loadDashboard();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function quickToggle(id, isLock, checked) {
+  try {
+    const cmd = isLock ? (checked ? 'lock' : 'unlock') : (checked ? 'turn_on' : 'turn_off');
+    const res = await SmartHome.api(`/api/devices/${id}/command`, { method: 'POST', body: { command: cmd } });
+    SmartHome.toast('Команда выполнена', res.message, 'success');
+    loadDashboard();
+  } catch (e) {
+    SmartHome.toast('Ошибка связи с устройством', e.message, 'danger');
+    loadDashboard();
+  }
+}
+
+async function runPreset(id, name) {
+  try {
+    const res = await SmartHome.api(`/api/scenarios/${id}/run`, { method: 'POST' });
+    SmartHome.toast(`Сценарий «${name}»`, res.summary, res.success ? 'success' : 'warning');
+    loadDashboard();
+  } catch (e) { SmartHome.toast('Ошибка сценария', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadDashboard();
+  ['deviceUpdated', 'sensorUpdated', 'securityUpdated', 'eventCreated'].forEach(ev =>
+    SmartHome.on(ev, () => loadDashboard()));
+});
+</script>
+}

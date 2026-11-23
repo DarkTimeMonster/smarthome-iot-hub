@@ -1,0 +1,811 @@
+@using SmartHome.Web.Extensions
+@{
+    ViewData["Title"] = "Умные устройства";
+    var canManage = User.IsAdmin();
+}
+
+<div class="sh-card mb-3">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:220px;">
+            <input id="devSearch" class="sh-input" style="flex:1;min-width:160px;max-width:240px;" placeholder="Поиск устройства..." oninput="loadDevices()" />
+            <select id="devRoomFilter" class="sh-select" style="max-width:180px;" onchange="onRoomFilterChange()"><option value="">Все комнаты</option></select>
+            <select id="devCatFilter" class="sh-select" style="max-width:170px;" onchange="loadDevices()">
+                <option value="">Все типы</option>
+                <option value="Lighting">Освещение</option>
+                <option value="Outlet">Розетки и реле</option>
+                <option value="Climate">Климат</option>
+                <option value="Appliance">Техника / ТВ / ПК</option>
+                <option value="Lock">Умные замки</option>
+                <option value="Security">Охрана</option>
+            </select>
+        </div>
+        @if (canManage)
+        {
+            <button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить устройство</button>
+        }
+    </div>
+</div>
+
+<!-- Quick Rooms Strip -->
+<div class="sh-card mb-3" id="roomsStripCard">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="roomsQuickList"></div>
+        @if (canManage)
+        {
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
+                <input id="quickPageRoomName" class="sh-input" style="width:175px;" placeholder="Новая комната..." />
+                <button class="sh-btn sh-btn-sm sh-btn-primary" onclick="quickCreateRoomFromPage()">+ Комната</button>
+            </div>
+        }
+    </div>
+</div>
+
+<div class="sh-grid-auto" id="devicesGrid"></div>
+
+<!-- Zero-IP Beginner-Friendly 2-Step Device Connection Wizard -->
+<div class="sh-modal-backdrop" id="deviceModal">
+    <div class="sh-modal" style="max-width:680px;">
+        <div class="sh-modal-header">
+            <strong id="devModalTitle">Добавление устройства</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="closeDeviceModal()">✕</button>
+        </div>
+
+        <div class="sh-modal-body">
+            <!-- STEP 1: Zero-IP Discovery (Wi-Fi Auto / Bluetooth / This Phone / QR to open on Phone) -->
+            <div id="wizStep1">
+                <div style="padding:11px 14px;border-radius:11px;background:var(--accent-soft);border:1px solid rgba(14,165,233,0.3);font-size:12.5px;margin-bottom:14px;line-height:1.45;">
+                    <strong>Вам не нужно знать, что такое IP-адрес!</strong><br/>
+                    Просто выберите <strong>«Автопоиск в моем Wi-Fi»</strong> — хаб сам найдёт подключенные к роутеру устройства по их названиям.
+                </div>
+
+                <div class="sh-grid-2 mb-3">
+                    <div class="sh-card sh-card-hover" style="cursor:pointer;background:var(--surface-2);padding:15px;" onclick="startWifiAutoDiscovery()">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                            <span style="font-size:26px;">📡</span>
+                            <span class="sh-pill sh-pill-success" style="font-size:10.5px;">Рекомендуется</span>
+                        </div>
+                        <div style="font-weight:700;font-size:14.5px;margin-bottom:4px;">Автопоиск в моем Wi-Fi</div>
+                        <div style="font-size:12px;color:var(--text-muted);">Сам найдет домашний роутер, Smart TV, лампы Yeelight, розетки Shelly и Tasmota — без ввода адресов.</div>
+                    </div>
+
+                    <div class="sh-card sh-card-hover" id="btCard" style="cursor:pointer;background:var(--surface-2);padding:15px;" onclick="startBluetoothScan()">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                            <span style="font-size:26px;">🔵</span>
+                            <span class="sh-pill" id="btAvailBadge" style="font-size:10.5px;">Проверка...</span>
+                        </div>
+                        <div style="font-weight:700;font-size:14.5px;margin-bottom:4px;">Найти рядом по Bluetooth</div>
+                        <div style="font-size:12px;color:var(--text-muted);" id="btCardDesc">Для гаджетов рядом с ноутбуком или телефоном (часы, колонки, BLE-лампы).</div>
+                    </div>
+                </div>
+
+                <!-- 1-Tap: Add THIS phone/device OR Scan QR to open on Phone -->
+                <div class="sh-grid-2 mb-3" style="gap:8px;">
+                    <button type="button" class="sh-btn sh-btn-sm" style="justify-content:center;" onclick="addThisClientDevice()">
+                        📱 Добавить это устройство («Я дома»)
+                    </button>
+                    <button type="button" class="sh-btn sh-btn-sm" style="justify-content:center;" onclick="togglePhoneHelper()">
+                        📷 Открыть на телефоне по QR-коду
+                    </button>
+                </div>
+
+                <!-- Friendly QR-code Panel (ZERO scary IP needed!) -->
+                <div id="phoneHelperBox" style="display:none;margin-bottom:14px;padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);">
+                    <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:center;">
+                        <div class="sh-qr-box" id="wizQrContainer">
+                            <span style="color:#475569;font-size:12px;">Загрузка QR...</span>
+                        </div>
+                        <div style="flex:1;min-width:210px;font-size:12.5px;line-height:1.5;">
+                            <div style="font-weight:700;font-size:14px;margin-bottom:6px;">Наведите камеру телефона</div>
+                            <div style="color:var(--text-muted);margin-bottom:8px;">
+                                1. Убедитесь, что телефон подключён к вашему <strong>домашнему Wi-Fi</strong>.<br/>
+                                2. Наведите камеру на QR-код — панель умного дома откроется сама, ничего печатать не нужно!<br/>
+                                3. На телефоне нажмите <em>«Добавить это устройство»</em>, чтобы дом знал, когда вы дома.
+                            </div>
+                            <details style="font-size:11.5px;color:var(--text-muted);">
+                                <summary style="cursor:pointer;">Показать ссылку вручную</summary>
+                                <div style="display:flex;gap:6px;margin-top:6px;">
+                                    <input id="lanPhoneUrl" class="sh-input" readonly style="font-family:monospace;font-size:12px;" />
+                                    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="copyLanUrl()">Копир.</button>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Inline Auto-Discovery results -->
+                <div id="wizScanArea" style="display:none;padding:12px;border-radius:11px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:14px;"></div>
+
+                <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;">
+                    Или выберите тип устройства:
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
+                    <button type="button" class="sh-btn" style="justify-content:flex-start;padding:10px 12px;" onclick="pickPreset('lamp')">💡 Умная лампа</button>
+                    <button type="button" class="sh-btn" style="justify-content:flex-start;padding:10px 12px;" onclick="pickPreset('socket')">🔌 Розетка / реле</button>
+                    <button type="button" class="sh-btn" style="justify-content:flex-start;padding:10px 12px;" onclick="pickPreset('pc')">💻 Компьютер / ТВ</button>
+                    <button type="button" class="sh-btn" style="justify-content:flex-start;padding:10px 12px;" onclick="pickPreset('presence')">📱 Телефон / Роутер</button>
+                </div>
+
+                <div style="text-align:right;">
+                    <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" onclick="goStep2(true, false)">⚙️ Ручная настройка (для специалистов) →</button>
+                </div>
+            </div>
+
+            <!-- STEP 2: Ultra-Clean Name + Room (Raw IP hidden when auto-discovered!) -->
+            <div id="wizStep2" style="display:none;">
+                <input type="hidden" id="devId" />
+                <div id="wizPresetHint" style="padding:10px 12px;border-radius:10px;background:var(--surface-2);font-size:12.5px;color:var(--text-muted);margin-bottom:14px;"></div>
+
+                <div class="sh-grid-2 mb-3">
+                    <div>
+                        <label class="sh-label">Как назвать устройство?</label>
+                        <input id="devName" class="sh-input" placeholder="Например: Лампа у кровати" />
+                    </div>
+                    <div>
+                        <label class="sh-label">В какой комнате находится?</label>
+                        <div style="display:flex;gap:6px;">
+                            <select id="devRoom" class="sh-select"></select>
+                            <button type="button" class="sh-btn sh-btn-sm" onclick="toggleInlineRoomBox()" title="Создать новую комнату">+ Новая</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Inline room creation (auto-opens when 0 rooms exist) -->
+                <div id="wizInlineRoomBox" style="display:none;padding:10px 12px;border-radius:10px;background:var(--warning-soft);border:1px solid rgba(245,158,11,.35);margin-bottom:14px;">
+                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Сначала создайте комнату:</div>
+                    <div style="display:flex;gap:6px;">
+                        <input id="wizNewRoomName" class="sh-input" placeholder="Например: Гостиная, Спальня или Моя комната" />
+                        <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="createRoomInsideWizard()">Создать</button>
+                    </div>
+                </div>
+
+                <!-- Shown ONLY if user chose manual preset without auto-discovery -->
+                <div id="devAddressSection" class="mb-3">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap;">
+                        <label class="sh-label" id="devEndpointLabel" style="margin:0;">Сетевое имя или адрес устройства</label>
+                        <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" style="color:var(--accent);padding:2px 6px;min-height:28px;" onclick="goStep1(); startWifiAutoDiscovery();">🔎 Не знаете? Найти само →</button>
+                    </div>
+                    <input id="devEndpoint" class="sh-input" placeholder="Определяется автоматически через Автопоиск" />
+                    <div id="devEndpointHint" style="font-size:11.5px;color:var(--text-muted);margin-top:4px;"></div>
+                </div>
+
+                <!-- Live One-Click Connectivity Check -->
+                <div style="padding:11px 13px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:14px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                        <span style="font-size:12.5px;font-weight:600;">Проверка связи</span>
+                        <button type="button" class="sh-btn sh-btn-sm" id="devTestBtn" onclick="testDeviceConnection()">🔍 Проверить</button>
+                    </div>
+                    <div id="devTestResult" style="font-size:12px;margin-top:7px;color:var(--text-muted);">Можно проверить прямо сейчас перед сохранением.</div>
+                </div>
+
+                <!-- Technical details collapsed by default so normal users never see IP/protocols -->
+                <details id="wizAdvancedDetails" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface-2);">
+                    <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--text-muted);">⚙️ Технические детали (для специалистов)</summary>
+                    <div style="margin-top:12px;">
+                        <div class="mb-2" id="advEndpointMirrorWrap" style="display:none;">
+                            <label class="sh-label">Технический адрес (определен автоматически)</label>
+                            <input id="advEndpointDisplay" class="sh-input" style="font-family:monospace;font-size:12.5px;" oninput="document.getElementById('devEndpoint').value=this.value" />
+                        </div>
+                        <div class="sh-grid-3 mb-3">
+                            <div>
+                                <label class="sh-label">Категория</label>
+                                <select id="devCat" class="sh-select">
+                                    <option value="Lighting">Освещение</option>
+                                    <option value="Outlet">Розетка / реле</option>
+                                    <option value="Climate">Климат</option>
+                                    <option value="Appliance">Техника / ПК / ТВ</option>
+                                    <option value="Lock">Умный замок</option>
+                                    <option value="Security">Охрана</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="sh-label">Протокол</label>
+                                <select id="devProto" class="sh-select" onchange="renderDriverFields()">
+                                    <option value="Bluetooth">Bluetooth (BLE)</option>
+                                    <option value="Yeelight">Yeelight (Wi-Fi)</option>
+                                    <option value="Shelly">Shelly (RPC)</option>
+                                    <option value="Tasmota">Tasmota (HTTP)</option>
+                                    <option value="ESPHome">ESPHome (REST)</option>
+                                    <option value="MQTT">MQTT (брокер)</option>
+                                    <option value="HttpWebhook">HTTP Webhook</option>
+                                    <option value="WakeOnLan">Wake-on-LAN</option>
+                                    <option value="TcpPing">Присутствие в Wi-Fi</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="sh-label">Мощность (Вт)</label>
+                                <input id="devPower" type="number" min="0" class="sh-input" value="0" />
+                            </div>
+                        </div>
+
+                        <div id="driverFieldsBox" style="margin-bottom:10px;"></div>
+
+                        <div style="display:flex;gap:18px;flex-wrap:wrap;">
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;"><input type="checkbox" id="devDim" /> Яркость (0–100%)</label>
+                            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;"><input type="checkbox" id="devColor" /> RGB-цвет</label>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </div>
+
+        <div class="sh-modal-footer" id="wizFooter1">
+            <button class="sh-btn" onclick="closeDeviceModal()">Закрыть</button>
+        </div>
+        <div class="sh-modal-footer" id="wizFooter2" style="display:none;justify-content:space-between;">
+            <button class="sh-btn" id="wizBackBtn" onclick="goStep1()">← Назад</button>
+            <div style="display:flex;gap:8px;">
+                <button class="sh-btn" onclick="closeDeviceModal()">Отмена</button>
+                <button class="sh-btn sh-btn-primary" onclick="saveDevice()">Сохранить</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const canManage = @(canManage ? "true" : "false");
+let allRooms = [];
+let currentDevices = [];
+let lastDiscovered = [];
+let bluetoothHardwareAvailable = false;
+
+async function refreshRooms(selectRoomId = null) {
+  allRooms = await SmartHome.api('/api/rooms');
+  const filter = document.getElementById('devRoomFilter');
+  const modalSel = document.getElementById('devRoom');
+  const prevFilter = filter.value;
+
+  filter.innerHTML = '<option value="">Все комнаты</option>' +
+    allRooms.map(r => `<option value="${r.id}">${SmartHome.esc(r.name)}</option>`).join('');
+
+  if (allRooms.length === 0) {
+    modalSel.innerHTML = '<option value="">— Сначала создайте комнату —</option>';
+  } else {
+    modalSel.innerHTML = allRooms.map(r => `<option value="${r.id}">${SmartHome.esc(r.name)} (${r.floor} эт.)</option>`).join('');
+    if (selectRoomId) modalSel.value = String(selectRoomId);
+  }
+
+  if (prevFilter && allRooms.some(r => String(r.id) === prevFilter)) filter.value = prevFilter;
+
+  const listEl = document.getElementById('roomsQuickList');
+  listEl.innerHTML = allRooms.length
+    ? '<span style="font-size:12px;color:var(--text-muted);font-weight:600;">Ваши комнаты:</span>' +
+      allRooms.map(r => `<span class="sh-pill">🏠 ${SmartHome.esc(r.name)}</span>`).join('')
+    : '<span style="font-size:12.5px;color:var(--warning);">🏠 Комнаты еще не созданы — добавьте первую комнату, затем подключайте устройства.</span>';
+}
+
+async function initDevicesPage() {
+  await refreshRooms();
+  const prefs = SmartHome.getPrefs();
+  if (prefs.defaultRoomId && allRooms.some(r => r.id === Number(prefs.defaultRoomId))) {
+    document.getElementById('devRoomFilter').value = String(prefs.defaultRoomId);
+  }
+  await loadDevices();
+
+  const qs = new URLSearchParams(window.location.search);
+  if (canManage && qs.get('addAddr')) {
+    openWizard();
+    fillStep2({
+      name: qs.get('addName') || 'Новое устройство',
+      protocol: qs.get('addProto') || 'TcpPing',
+      endpoint: qs.get('addAddr'),
+      category: qs.get('addCat') || 'Appliance',
+      hideAddressField: true,
+      hint: '✓ Устройство найдено автоматически! Просто выберите комнату и нажмите «Сохранить».'
+    });
+  }
+}
+
+async function quickCreateRoomFromPage() {
+  const inp = document.getElementById('quickPageRoomName');
+  const name = inp.value.trim();
+  if (!name) return;
+  try {
+    await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor: 1 } });
+    inp.value = '';
+    SmartHome.toast('Комната создана', name, 'success');
+    await refreshRooms();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+function toggleInlineRoomBox(forceOpen = null) {
+  const box = document.getElementById('wizInlineRoomBox');
+  const show = forceOpen !== null ? forceOpen : (box.style.display === 'none');
+  box.style.display = show ? 'block' : 'none';
+  if (show) document.getElementById('wizNewRoomName').focus();
+}
+
+async function createRoomInsideWizard() {
+  const inp = document.getElementById('wizNewRoomName');
+  const name = inp.value.trim();
+  if (!name) return;
+  try {
+    const created = await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor: 1 } });
+    inp.value = '';
+    await refreshRooms(created.id);
+    toggleInlineRoomBox(false);
+    SmartHome.toast('Комната создана', `Выбрана комната «${created.name}»`, 'success');
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+function onRoomFilterChange() {
+  const val = document.getElementById('devRoomFilter').value;
+  SmartHome.savePrefs({ defaultRoomId: val ? Number(val) : null });
+  loadDevices();
+}
+
+function humanConnectionLabel(proto) {
+  if (proto === 'Bluetooth') return 'Bluetooth';
+  if (proto === 'MQTT') return 'MQTT / Умный дом';
+  if (proto === 'WakeOnLan') return 'Домашняя сеть (пробуждение)';
+  return 'Домашний Wi-Fi';
+}
+
+async function loadDevices() {
+  const params = new URLSearchParams();
+  const s = document.getElementById('devSearch').value.trim();
+  const r = document.getElementById('devRoomFilter').value;
+  const c = document.getElementById('devCatFilter').value;
+  if (s) params.set('search', s);
+  if (r) params.set('roomId', r);
+  if (c) params.set('category', c);
+
+  currentDevices = await SmartHome.api('/api/devices?' + params.toString());
+  const grid = document.getElementById('devicesGrid');
+
+  if (!currentDevices.length) {
+    grid.innerHTML = `
+      <div class="sh-card" style="grid-column:1/-1;text-align:center;padding:34px 20px;">
+        <div style="font-size:38px;margin-bottom:10px;">🏠</div>
+        <h3 style="margin:0 0 8px;">Пока нет подключенных устройств</h3>
+        <p style="color:var(--text-muted);max-width:520px;margin:0 auto 18px;">
+          Нажмите кнопку ниже — хаб сам найдёт устройства в домашнем Wi-Fi, рядом по Bluetooth или подключит ваш телефон по QR-коду без ввода IP-адресов.
+        </p>
+        ${canManage ? `<button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить первое устройство</button>` : ''}
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = currentDevices.map(d => {
+    const isOn = d.status === 'On' && d.isOnline;
+    const isLock = d.category === 'Lock';
+    const isPingOnly = d.protocol === 'TcpPing';
+    const isBle = d.protocol === 'Bluetooth';
+    let bleBattery = null;
+    try { const st = JSON.parse(d.settingsJson || '{}'); if (st.batteryLevel != null) bleBattery = st.batteryLevel; } catch { }
+    const stateLabel = !d.isOnline ? 'Не в сети' : (isBle ? (bleBattery != null ? `Bluetooth • 🔋 ${bleBattery}%` : 'Подключено') : (isPingOnly ? 'В сети (Дома)' : (isLock ? (d.isLocked ? 'Закрыт' : 'Открыт') : (isOn ? 'Включено' : 'Выключено'))));
+    return `
+    <div class="sh-card sh-card-hover ${isOn || isPingOnly || isBle ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;">
+        <div>
+          <div style="font-weight:700;font-size:15px;">${SmartHome.esc(d.name)}</div>
+          <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${SmartHome.categoryRu(d.category)}</div>
+        </div>
+        ${!isPingOnly && !isBle ? `
+        <label class="sh-switch">
+          <input type="checkbox" ${isLock ? (d.isLocked ? 'checked' : '') : (isOn ? 'checked' : '')} ${!d.canControl ? 'disabled' : ''} onchange="cmdDevice(${d.id}, '${isLock ? (d.isLocked ? 'unlock' : 'lock') : (isOn ? 'turn_off' : 'turn_on')}')" />
+          <span class="sh-switch-slider"></span>
+        </label>` : ''}
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+        <span class="sh-pill ${!d.isOnline ? 'sh-pill-danger' : (isOn || isPingOnly || isBle ? 'sh-pill-success' : '')}">${stateLabel}</span>
+        ${d.currentPowerWatts > 0 ? `<span class="sh-pill">${d.currentPowerWatts} Вт</span>` : ''}
+        <span class="sh-pill">${humanConnectionLabel(d.protocol)}</span>
+      </div>
+
+      <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px;">
+        Последний отклик: ${SmartHome.fmtTime(d.lastSeenAt)}
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;border-top:1px solid var(--border);padding-top:10px;">
+        <button class="sh-btn sh-btn-sm" onclick="pingDevice(${d.id})">📶 Проверить</button>
+        ${canManage ? `
+        <div style="display:flex;gap:6px;">
+          <button class="sh-btn sh-btn-sm" onclick="editDevice(${d.id})">Настр.</button>
+          <button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteDevice(${d.id}, '${SmartHome.esc(d.name)}')">Удалить</button>
+        </div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function detectBluetoothHardware() {
+  const badge = document.getElementById('btAvailBadge');
+  const desc = document.getElementById('btCardDesc');
+  if (!navigator.bluetooth) {
+    bluetoothHardwareAvailable = false;
+    badge.className = 'sh-pill sh-pill-warning';
+    badge.textContent = 'Нет в браузере';
+    desc.textContent = 'Используйте «Автопоиск в Wi-Fi» или откройте сайт по QR-коду.';
+    return;
+  }
+  try {
+    const avail = typeof navigator.bluetooth.getAvailability === 'function' ? await navigator.bluetooth.getAvailability() : true;
+    bluetoothHardwareAvailable = !!avail;
+    if (avail) {
+      badge.className = 'sh-pill sh-pill-success';
+      badge.textContent = '✓ Доступен';
+      desc.textContent = 'Bluetooth найден! Нажмите, чтобы найти устройства рядом.';
+    } else {
+      badge.className = 'sh-pill sh-pill-warning';
+      badge.textContent = 'Нет на этом ПК';
+      desc.textContent = 'На этом ПК нет Bluetooth. Нажмите, чтобы открыть QR-код для телефона.';
+    }
+  } catch {
+    bluetoothHardwareAvailable = true;
+    badge.className = 'sh-pill sh-pill-accent';
+    badge.textContent = 'Bluetooth';
+  }
+}
+
+async function togglePhoneHelper(forceOpen = null) {
+  const box = document.getElementById('phoneHelperBox');
+  const open = forceOpen !== null ? forceOpen : (box.style.display === 'none');
+  box.style.display = open ? 'block' : 'none';
+  if (open) {
+    try {
+      const info = await SmartHome.api('/api/hub/network-info');
+      document.getElementById('lanPhoneUrl').value = info.primaryLanUrl;
+      if (info.qrSvg) document.getElementById('wizQrContainer').innerHTML = info.qrSvg;
+    } catch {
+      document.getElementById('lanPhoneUrl').value = window.location.origin;
+    }
+  }
+}
+
+function copyLanUrl() {
+  const inp = document.getElementById('lanPhoneUrl');
+  navigator.clipboard?.writeText(inp.value);
+  SmartHome.toast('Ссылка скопирована', inp.value, 'success');
+}
+
+// 1-Tap: Add the user's current smartphone / laptop automatically — ZERO IP typing!
+async function addThisClientDevice() {
+  try {
+    const me = await SmartHome.api('/api/hub/client-device');
+    if (me.isLocalhost) {
+      SmartHome.toast('Откройте с телефона по QR-коду', 'Сейчас вы на самом ПК-сервере. Отсканируйте QR-код телефоном, чтобы добавить телефон в 1 клик!', 'info');
+      togglePhoneHelper(true);
+      return;
+    }
+    fillStep2({
+      name: me.suggestedName,
+      protocol: 'TcpPing',
+      endpoint: me.detectedIp,
+      category: 'Appliance',
+      hideAddressField: true,
+      hint: `📱 Ваше устройство <strong>«${SmartHome.esc(me.suggestedName)}»</strong> определено автоматически! Выберите комнату и нажмите «Сохранить» — хаб будет видеть, когда вы дома.`
+    });
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+function openWizard() {
+  document.getElementById('devModalTitle').textContent = 'Добавление нового устройства';
+  document.getElementById('devId').value = '';
+  document.getElementById('wizScanArea').style.display = 'none';
+  document.getElementById('phoneHelperBox').style.display = 'none';
+  document.getElementById('wizBackBtn').style.display = 'inline-flex';
+  goStep1();
+  document.getElementById('deviceModal').classList.add('open');
+  detectBluetoothHardware();
+}
+
+function goStep1() {
+  document.getElementById('wizStep1').style.display = 'block';
+  document.getElementById('wizStep2').style.display = 'none';
+  document.getElementById('wizFooter1').style.display = 'flex';
+  document.getElementById('wizFooter2').style.display = 'none';
+}
+
+function goStep2(expandAdvanced = false, hideAddressField = false) {
+  document.getElementById('wizStep1').style.display = 'none';
+  document.getElementById('wizStep2').style.display = 'block';
+  document.getElementById('wizFooter1').style.display = 'none';
+  document.getElementById('wizFooter2').style.display = 'flex';
+  document.getElementById('wizAdvancedDetails').open = !!expandAdvanced;
+  document.getElementById('devAddressSection').style.display = hideAddressField ? 'none' : 'block';
+  document.getElementById('advEndpointMirrorWrap').style.display = hideAddressField ? 'block' : 'none';
+  document.getElementById('advEndpointDisplay').value = document.getElementById('devEndpoint').value;
+  toggleInlineRoomBox(allRooms.length === 0);
+  renderDriverFields();
+}
+
+function closeDeviceModal() { document.getElementById('deviceModal').classList.remove('open'); }
+
+async function startBluetoothScan() {
+  if (!bluetoothHardwareAvailable) {
+    togglePhoneHelper(true);
+    SmartHome.toast('На этом ПК нет Bluetooth', 'Отсканируйте QR-код с телефона или нажмите «Автопоиск в моем Wi-Fi»', 'warning');
+    return;
+  }
+  const area = document.getElementById('wizScanArea');
+  area.style.display = 'block';
+  area.innerHTML = '<div style="color:var(--accent);font-size:12.5px;">🔵 Выберите устройство в системном окне Bluetooth...</div>';
+  try {
+    const btDev = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: ['battery_service', 'device_information', 'environmental_sensing']
+    });
+    let batteryLevel = null;
+    try {
+      const server = await btDev.gatt.connect();
+      const battSvc = await server.getPrimaryService('battery_service');
+      const battChar = await battSvc.getCharacteristic('battery_level');
+      batteryLevel = (await battChar.readValue()).getUint8(0);
+      btDev.gatt.disconnect();
+    } catch { }
+
+    const friendly = btDev.name || `Bluetooth устройство (${btDev.id.slice(0, 8)})`;
+    fillStep2({
+      name: friendly,
+      protocol: 'Bluetooth',
+      endpoint: btDev.id,
+      category: 'Appliance',
+      hideAddressField: true,
+      settings: batteryLevel != null ? { batteryLevel, bleName: btDev.name || '' } : { bleName: btDev.name || '' },
+      hint: `🔵 Найдено по Bluetooth: <strong>${SmartHome.esc(friendly)}</strong>` + (batteryLevel != null ? ` (заряд: ${batteryLevel}%)` : '') + '. Выберите комнату и сохраните.'
+    });
+  } catch (err) {
+    area.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;">Поиск отменен (${SmartHome.esc(err.message)}).</div>`;
+  }
+}
+
+async function startWifiAutoDiscovery() {
+  const area = document.getElementById('wizScanArea');
+  area.style.display = 'block';
+  area.innerHTML = '<div style="color:var(--accent);font-size:12.5px;">📡 Ищу устройства в вашем Wi-Fi... подождите 2–3 сек.</div>';
+  try {
+    lastDiscovered = await SmartHome.api('/api/devices/discover?start=1&end=64');
+    if (!lastDiscovered.length) {
+      area.innerHTML = '<div style="color:var(--text-muted);font-size:12.5px;">Устройств в домашнем Wi-Fi пока не найдено. Убедитесь, что устройство включено и подключено к вашему роутеру.</div>';
+      return;
+    }
+    area.innerHTML = `
+      <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;">Найдено в вашем Wi-Fi (${lastDiscovered.length}):</div>
+      <div style="display:flex;flex-direction:column;gap:7px;max-height:220px;overflow-y:auto;">
+        ${lastDiscovered.map((h, i) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);">
+            <div style="min-width:0;">
+              <div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${SmartHome.esc(h.detectedHint)}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);">Найдено автоматически • отклик ${h.latencyMs} мс</div>
+            </div>
+            <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="pickDiscovered(${i})">Подключить</button>
+          </div>`).join('')}
+      </div>`;
+  } catch (e) {
+    area.innerHTML = `<div style="color:var(--danger);font-size:12.5px;">Ошибка поиска: ${SmartHome.esc(e.message)}</div>`;
+  }
+}
+
+function pickDiscovered(idx) {
+  const h = lastDiscovered[idx];
+  if (!h) return;
+  fillStep2({
+    name: h.detectedHint,
+    protocol: h.suggestedProtocol,
+    endpoint: h.suggestedEndpoint,
+    category: h.suggestedCategory || 'Appliance',
+    hideAddressField: true,
+    hint: `✓ Устройство <strong>«${SmartHome.esc(h.detectedHint)}»</strong> найдено в вашем Wi-Fi! Все сетевые параметры уже заполнены — просто укажите комнату и нажмите «Сохранить».`
+  });
+}
+
+function pickPreset(kind) {
+  const presets = {
+    lamp:     { name: 'Умная лампа', protocol: 'Yeelight', category: 'Lighting', dim: true, color: true, endpoint: '', hint: '💡 Лучше всего нажать «Не знаете? Найти само» — хаб найдёт лампу в Wi-Fi автоматически. Либо введите её имя/адрес из приложения лампы.' },
+    socket:   { name: 'Умная розетка', protocol: 'Shelly', category: 'Outlet', dim: false, color: false, endpoint: '', hint: '🔌 Нажмите «Найти само» — хаб автоматически определит розетку Shelly/Tasmota в вашем Wi-Fi.' },
+    pc:       { name: 'Компьютер / Smart TV', protocol: 'WakeOnLan', category: 'Appliance', dim: false, color: false, endpoint: '', hint: '💻 Для пробуждения ПК/ТВ по сети укажите MAC-адрес устройства (указан в «Параметры сети» на ПК или в меню ТВ).' },
+    presence: { name: 'Мой телефон / Роутер', protocol: 'TcpPing', category: 'Appliance', dim: false, color: false, endpoint: '', hint: '📱 Чтобы добавить свой телефон без ввода адреса — откройте сайт на телефоне по QR-коду и нажмите «Добавить это устройство»!' }
+  };
+  fillStep2(presets[kind] || presets.socket);
+}
+
+function fillStep2({ name = '', protocol = 'Shelly', endpoint = '', category = 'Outlet', dim = false, color = false, settings = {}, hint = '', hideAddressField = false }) {
+  document.getElementById('devName').value = name;
+  document.getElementById('devProto').value = protocol;
+  document.getElementById('devEndpoint').value = endpoint;
+  document.getElementById('devCat').value = category;
+  document.getElementById('devDim').checked = !!dim;
+  document.getElementById('devColor').checked = !!color;
+  document.getElementById('devPower').value = 0;
+  document.getElementById('wizPresetHint').innerHTML = hint || 'Укажите понятное название и комнату.';
+  document.getElementById('devTestResult').textContent = 'Нажмите «Проверить», чтобы убедиться, что устройство на связи.';
+  goStep2(false, hideAddressField);
+  renderDriverFields(settings);
+}
+
+function editDevice(id) {
+  const d = currentDevices.find(x => x.id === id);
+  if (!d) return;
+  let parsed = {};
+  try { parsed = d.settingsJson ? JSON.parse(d.settingsJson) : {}; } catch { }
+  document.getElementById('devModalTitle').textContent = `Настройка: ${d.name}`;
+  document.getElementById('devId').value = d.id;
+  document.getElementById('devRoom').value = d.roomId;
+  document.getElementById('wizBackBtn').style.display = 'none';
+  fillStep2({
+    name: d.name,
+    protocol: d.protocol,
+    endpoint: d.endpointAddress,
+    category: d.category,
+    dim: d.supportsDimming,
+    color: d.supportsColor,
+    settings: parsed,
+    hideAddressField: true,
+    hint: `Изменение названия или комнаты устройства. Сетевые параметры доступны в «Технических деталях» ниже.`
+  });
+  document.getElementById('devPower').value = d.ratedPowerWatts ?? 0;
+  document.getElementById('deviceModal').classList.add('open');
+}
+
+function renderDriverFields(existingSettings = {}) {
+  const proto = document.getElementById('devProto').value;
+  const lbl = document.getElementById('devEndpointLabel');
+  const hint = document.getElementById('devEndpointHint');
+  const box = document.getElementById('driverFieldsBox');
+  const ep = document.getElementById('devEndpoint');
+
+  if (proto === 'Bluetooth') {
+    lbl.textContent = 'Идентификатор Bluetooth';
+    ep.placeholder = 'Определяется автоматически';
+    hint.textContent = '';
+    box.innerHTML = `<input type="hidden" data-drv="batteryLevel" value="${SmartHome.esc(existingSettings.batteryLevel ?? '')}" /><input type="hidden" data-drv="bleName" value="${SmartHome.esc(existingSettings.bleName ?? '')}" />`;
+  } else if (proto === 'Yeelight') {
+    lbl.textContent = 'Сетевой адрес лампы Yeelight';
+    ep.placeholder = 'Например: yeelight.local или адрес из автопоиска';
+    hint.textContent = 'В приложении Yeelight включите пункт «Управление по локальной сети».';
+    box.innerHTML = '';
+  } else if (proto === 'Shelly') {
+    lbl.textContent = 'Сетевое имя или адрес Shelly';
+    ep.placeholder = 'Например: shelly1pm.local';
+    hint.textContent = 'Можно ввести имя вида shelly.local или воспользоваться «Автопоиском в Wi-Fi».';
+    box.innerHTML = `
+      <div class="sh-grid-2">
+        <div><label class="sh-label">Поколение</label><select class="sh-select" data-drv="generation"><option value="gen2" ${existingSettings.generation !== 'gen1' ? 'selected' : ''}>Gen2 / Plus / Pro</option><option value="gen1" ${existingSettings.generation === 'gen1' ? 'selected' : ''}>Gen1</option></select></div>
+        <div><label class="sh-label">Канал реле</label><input type="number" class="sh-input" data-drv="channel" value="${SmartHome.esc(existingSettings.channel || '0')}" /></div>
+      </div>`;
+  } else if (proto === 'Tasmota') {
+    lbl.textContent = 'Сетевое имя или адрес Tasmota';
+    ep.placeholder = 'Например: tasmota.local';
+    hint.textContent = 'Стандартный HTTP API Tasmota.';
+    box.innerHTML = `
+      <div class="sh-grid-3">
+        <div><label class="sh-label">Реле №</label><input class="sh-input" data-drv="relayIndex" value="${SmartHome.esc(existingSettings.relayIndex || '1')}" /></div>
+        <div><label class="sh-label">Логин</label><input class="sh-input" data-drv="username" value="${SmartHome.esc(existingSettings.username || '')}" /></div>
+        <div><label class="sh-label">Пароль</label><input type="password" class="sh-input" data-drv="password" value="${SmartHome.esc(existingSettings.password || '')}" /></div>
+      </div>`;
+  } else if (proto === 'ESPHome') {
+    lbl.textContent = 'Сетевое имя узла ESPHome';
+    ep.placeholder = 'Например: my-esp.local';
+    hint.textContent = 'В прошивке ESPHome должен быть включен web_server.';
+    box.innerHTML = `
+      <div class="sh-grid-2">
+        <div><label class="sh-label">Домен</label><select class="sh-select" data-drv="domain"><option value="switch" ${existingSettings.domain==='switch'?'selected':''}>switch</option><option value="light" ${existingSettings.domain==='light'?'selected':''}>light</option><option value="lock" ${existingSettings.domain==='lock'?'selected':''}>lock</option></select></div>
+        <div><label class="sh-label">Entity ID</label><input class="sh-input" data-drv="entityId" value="${SmartHome.esc(existingSettings.entityId || 'relay')}" /></div>
+      </div>`;
+  } else if (proto === 'MQTT') {
+    lbl.textContent = 'MQTT-топик команд';
+    ep.placeholder = 'zigbee2mqtt/living_lamp/set';
+    hint.textContent = 'Требуется подключенный MQTT-брокер в разделе «Интеграции и сеть».';
+    box.innerHTML = `
+      <div class="sh-grid-2">
+        <div><label class="sh-label">Payload Вкл</label><input class="sh-input" data-drv="payloadOn" value="${SmartHome.esc(existingSettings.payloadOn || '')}" /></div>
+        <div><label class="sh-label">Payload Выкл</label><input class="sh-input" data-drv="payloadOff" value="${SmartHome.esc(existingSettings.payloadOff || '')}" /></div>
+      </div>`;
+  } else if (proto === 'WakeOnLan') {
+    lbl.textContent = 'MAC-адрес компьютера или ТВ';
+    ep.placeholder = 'AA:BB:CC:DD:EE:FF';
+    hint.textContent = 'Включите Wake-on-LAN в настройках сетевой карты.';
+    box.innerHTML = `
+      <div class="sh-grid-2">
+        <div><label class="sh-label">Broadcast</label><input class="sh-input" data-drv="broadcastIp" value="${SmartHome.esc(existingSettings.broadcastIp || '255.255.255.255')}" /></div>
+        <div><label class="sh-label">Порт UDP</label><input type="number" class="sh-input" data-drv="port" value="${SmartHome.esc(existingSettings.port || '9')}" /></div>
+      </div>`;
+  } else if (proto === 'TcpPing') {
+    lbl.textContent = 'Имя или сетевой адрес устройства';
+    ep.placeholder = 'Проще найти через «Автопоиск» или QR с телефона';
+    hint.textContent = 'Отслеживает присутствие устройства в домашней сети.';
+    box.innerHTML = '';
+  } else {
+    lbl.textContent = 'URL HTTP Webhook';
+    ep.placeholder = 'http://...';
+    hint.textContent = 'Универсальный REST Webhook.';
+    box.innerHTML = `
+      <div class="sh-grid-2">
+        <div><label class="sh-label">Метод</label><select class="sh-select" data-drv="method"><option value="POST" ${existingSettings.method==='POST'?'selected':''}>POST</option><option value="GET" ${existingSettings.method==='GET'?'selected':''}>GET</option></select></div>
+        <div><label class="sh-label">Bearer Token</label><input class="sh-input" data-drv="bearerToken" value="${SmartHome.esc(existingSettings.bearerToken || '')}" /></div>
+      </div>`;
+  }
+}
+
+function collectDriverSettingsJson() {
+  const obj = {};
+  document.querySelectorAll('#driverFieldsBox [data-drv]').forEach(el => {
+    if (el.value !== '') obj[el.dataset.drv] = el.value;
+  });
+  return JSON.stringify(obj);
+}
+
+async function testDeviceConnection() {
+  const btn = document.getElementById('devTestBtn');
+  const box = document.getElementById('devTestResult');
+  btn.disabled = true;
+  box.innerHTML = '<span style="color:var(--accent);">Проверяю связь...</span>';
+  try {
+    const res = await SmartHome.api('/api/devices/test-connection', {
+      method: 'POST',
+      body: {
+        protocol: document.getElementById('devProto').value,
+        endpointAddress: document.getElementById('devEndpoint').value,
+        settingsJson: collectDriverSettingsJson()
+      }
+    });
+    box.innerHTML = `<span class="sh-pill ${res.success ? 'sh-pill-success' : 'sh-pill-danger'}">${res.success ? '✓ Доступно' : '✕ Нет связи'}</span> <span style="margin-left:6px;">${SmartHome.esc(res.message)}</span>`;
+  } catch (e) {
+    box.innerHTML = `<span style="color:var(--danger);">${SmartHome.esc(e.message)}</span>`;
+  } finally { btn.disabled = false; }
+}
+
+async function pingDevice(id) {
+  try {
+    const res = await SmartHome.api(`/api/devices/${id}/ping`, { method: 'POST' });
+    SmartHome.toast(res.ok ? 'Устройство в сети' : 'Нет ответа', res.message, res.ok ? 'success' : 'danger');
+    loadDevices();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function cmdDevice(id, command) {
+  try {
+    const res = await SmartHome.api(`/api/devices/${id}/command`, { method: 'POST', body: { command } });
+    SmartHome.toast('Готово', res.message, 'success');
+    loadDevices();
+  } catch (e) {
+    SmartHome.toast('Устройство не ответило', e.message, 'danger');
+    loadDevices();
+  }
+}
+
+async function saveDevice() {
+  const roomId = Number(document.getElementById('devRoom').value);
+  if (!roomId) {
+    toggleInlineRoomBox(true);
+    SmartHome.toast('Сначала создайте комнату', 'Введите название комнаты выше и нажмите «Создать»', 'warning');
+    return;
+  }
+  const id = document.getElementById('devId').value;
+  const dto = {
+    name: document.getElementById('devName').value,
+    roomId,
+    category: document.getElementById('devCat').value,
+    ratedPowerWatts: Number(document.getElementById('devPower').value) || 0,
+    protocol: document.getElementById('devProto').value,
+    endpointAddress: document.getElementById('devEndpoint').value,
+    settingsJson: collectDriverSettingsJson(),
+    supportsDimming: document.getElementById('devDim').checked,
+    supportsColor: document.getElementById('devColor').checked
+  };
+  try {
+    if (id) await SmartHome.api(`/api/devices/${id}`, { method: 'PUT', body: dto });
+    else await SmartHome.api('/api/devices', { method: 'POST', body: dto });
+    closeDeviceModal();
+    SmartHome.toast('Устройство добавлено', dto.name, 'success');
+    loadDevices();
+  } catch (e) { SmartHome.toast('Ошибка сохранения', e.message, 'danger'); }
+}
+
+async function deleteDevice(id, name) {
+  if (!confirm(`Удалить устройство «${name}»?`)) return;
+  try {
+    await SmartHome.api(`/api/devices/${id}`, { method: 'DELETE' });
+    SmartHome.toast('Удалено', name, 'warning');
+    loadDevices();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initDevicesPage();
+  SmartHome.on('deviceUpdated', () => loadDevices());
+});
+</script>
+}

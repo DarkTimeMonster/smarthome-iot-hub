@@ -1,0 +1,122 @@
+@{
+    ViewData["Title"] = "Журнал событий и уведомления";
+}
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">🔎 Фильтрация журнала событий</h2></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+            <input id="evSearch" class="sh-input" placeholder="Поиск по тексту..." oninput="loadEvents()" />
+            <select id="evType" class="sh-select" onchange="loadEvents()">
+                <option value="">Все типы событий</option>
+                <option value="DeviceStateChanged">Состояние устройства</option>
+                <option value="SensorThresholdExceeded">Порог датчика</option>
+                <option value="SecurityAlert">Безопасность</option>
+                <option value="ScenarioExecuted">Сценарий автоматизации</option>
+                <option value="DeviceUnavailable">Сбой / Недоступность</option>
+                <option value="UserAction">Действия пользователя</option>
+                <option value="SystemBackup">Резервное копирование</option>
+            </select>
+            <select id="evSeverity" class="sh-select" onchange="loadEvents()">
+                <option value="">Любой уровень</option>
+                <option value="Info">Info</option>
+                <option value="Warning">Warning</option>
+                <option value="Critical">Critical</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🔔 Настройки моих уведомлений</h2>
+            <span class="sh-pill sh-pill-success" style="font-size:10.5px;">Хранится в Cookie</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="prefNotifEnabled" onchange="saveNotifPrefs()" />
+                <span>Показывать уведомления</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input type="checkbox" id="prefSecOnly" onchange="saveNotifPrefs()" />
+                <span>Только тревоги и критические сбои</span>
+            </label>
+            <button class="sh-btn sh-btn-sm" onclick="SmartHome.markAllNotifsRead().then(loadEvents)">Отметить все прочитанными</button>
+        </div>
+    </div>
+</div>
+
+<div class="sh-card">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">📋 Системный журнал (PostgreSQL)</h2>
+        <div style="display:flex;gap:8px;">
+            <a href="/api/reports/export/csv?section=events" class="sh-btn sh-btn-sm">Скачать CSV</a>
+            <button class="sh-btn sh-btn-sm sh-btn-primary" onclick="loadEvents()">Обновить</button>
+        </div>
+    </div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead>
+                <tr><th>Дата / время</th><th>Тип</th><th>Уровень</th><th>Заголовок</th><th>Описание</th><th>Источник</th></tr>
+            </thead>
+            <tbody id="eventsTableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+const evTypeRu = {
+  DeviceStateChanged: 'Устройство',
+  SensorThresholdExceeded: 'Порог датчика',
+  SecurityAlert: 'Безопасность',
+  ScenarioExecuted: 'Сценарий',
+  DeviceUnavailable: 'Сбой связи',
+  UserAction: 'Пользователь',
+  SystemBackup: 'Резервная копия'
+};
+
+function loadPrefs() {
+  const p = SmartHome.getPrefs();
+  document.getElementById('prefNotifEnabled').checked = p.notificationsEnabled !== false;
+  document.getElementById('prefSecOnly').checked = !!p.securityAlertsOnly;
+}
+
+async function saveNotifPrefs() {
+  await SmartHome.savePrefs({
+    notificationsEnabled: document.getElementById('prefNotifEnabled').checked,
+    securityAlertsOnly: document.getElementById('prefSecOnly').checked
+  });
+  SmartHome.refreshNotifications();
+  SmartHome.toast('Сохранено в Cookie', 'Настройки уведомлений обновлены без записи в БД', 'success');
+}
+
+async function loadEvents() {
+  const params = new URLSearchParams({ limit: '150' });
+  const s = document.getElementById('evSearch').value.trim();
+  const t = document.getElementById('evType').value;
+  const sev = document.getElementById('evSeverity').value;
+  if (s) params.set('search', s);
+  if (t) params.set('eventType', t);
+  if (sev) params.set('severity', sev);
+
+  const list = await SmartHome.api('/api/events?' + params.toString());
+  document.getElementById('eventsTableBody').innerHTML = list.length
+    ? list.map(e => `
+      <tr>
+        <td style="white-space:nowrap;font-size:12px;">${SmartHome.fmtTime(e.createdAt)}</td>
+        <td><span class="sh-pill">${evTypeRu[e.eventType] || e.eventType}</span></td>
+        <td><span class="sh-pill ${SmartHome.severityClass(e.severity)}">${SmartHome.esc(e.severity)}</span></td>
+        <td><strong>${SmartHome.esc(e.title)}</strong></td>
+        <td style="color:var(--text-muted);">${SmartHome.esc(e.message)}</td>
+        <td style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(e.deviceName || e.sensorName || e.scenarioName || e.userName || 'Система')}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Событий по фильтру не найдено.</td></tr>';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadPrefs();
+  loadEvents();
+  SmartHome.on('eventCreated', () => loadEvents());
+});
+</script>
+}

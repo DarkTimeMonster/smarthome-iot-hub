@@ -1,0 +1,99 @@
+@{
+    ViewData["Title"] = "Климат и микроклимат";
+}
+
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">🌡️ Текущие показатели микроклимата по помещениям</h2>
+    </div>
+    <div class="sh-kpi-grid" style="margin-bottom:0;" id="climateSensorsStrip"></div>
+</div>
+
+<div class="sh-grid-auto" id="climateDevicesGrid"></div>
+
+@section Scripts {
+<script>
+const modeLabels = { Off: 'Выкл', Auto: 'Авто', Heat: 'Обогрев', Cool: 'Охлаждение', Fan: 'Вентиляция' };
+
+async function loadClimate() {
+  const [devices, sensors] = await Promise.all([
+    SmartHome.api('/api/devices?category=Climate'),
+    SmartHome.api('/api/sensors')
+  ]);
+
+  const env = sensors.filter(s => s.type === 'Temperature' || s.type === 'Humidity');
+  document.getElementById('climateSensorsStrip').innerHTML = env.length ? env.map(s => `
+    <div class="sh-kpi" style="background:var(--surface-2);">
+      <div class="sh-kpi-icon" style="background:${s.type === 'Temperature' ? 'var(--warning-soft)' : 'var(--accent-soft)'};">
+        ${s.type === 'Temperature' ? '🌡️' : '💧'}
+      </div>
+      <div>
+        <div class="sh-kpi-label">${SmartHome.esc(s.roomName)} • ${SmartHome.sensorTypeRu(s.type)}</div>
+        <div class="sh-kpi-value">${s.isOnline ? `${s.currentValue} ${SmartHome.esc(s.unit)}` : '—'}</div>
+        <div class="sh-kpi-sub">Норма: ${s.minThreshold ?? '—'} .. ${s.maxThreshold ?? '—'} ${SmartHome.esc(s.unit)}</div>
+      </div>
+    </div>`).join('') : '<div style="color:var(--text-muted);font-size:13px;">Датчики температуры и влажности еще не подключены. Добавьте их в разделе <a href="/Home/Sensors">«Датчики и телеметрия»</a>.</div>';
+
+  document.getElementById('climateDevicesGrid').innerHTML = devices.length ? devices.map(d => {
+    const isOn = d.status === 'On' && d.isOnline;
+    const temp = Number(d.targetTemperature ?? 22);
+    const mode = d.climateMode || 'Off';
+    const disabled = !d.canControl || !d.isOnline;
+
+    return `
+    <div class="sh-card ${isOn ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
+        <div>
+          <div style="font-weight:700;font-size:15px;">${SmartHome.esc(d.name)}</div>
+          <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${d.currentPowerWatts} Вт</div>
+        </div>
+        <span class="sh-pill ${isOn ? 'sh-pill-success' : ''}">${modeLabels[mode] || mode}</span>
+      </div>
+
+      <div style="text-align:center;padding:14px;border-radius:12px;background:var(--surface-2);margin-bottom:14px;">
+        <div style="font-size:11.5px;color:var(--text-muted);">Целевая температура</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:18px;margin-top:6px;">
+          <button class="sh-btn sh-btn-icon" ${disabled ? 'disabled' : ''} onclick="setClimate(${d.id}, ${Math.max(16, temp - 0.5)}, '${mode === 'Off' ? 'Auto' : mode}', ${d.autoClimateEnabled})">−</button>
+          <span style="font-size:30px;font-weight:800;">${temp.toFixed(1)} °C</span>
+          <button class="sh-btn sh-btn-icon" ${disabled ? 'disabled' : ''} onclick="setClimate(${d.id}, ${Math.min(30, temp + 0.5)}, '${mode === 'Off' ? 'Auto' : mode}', ${d.autoClimateEnabled})">+</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+        ${Object.entries(modeLabels).map(([k, lbl]) => `
+          <button class="sh-btn sh-btn-sm ${mode === k ? 'sh-btn-primary' : ''}" ${disabled ? 'disabled' : ''} onclick="setClimate(${d.id}, ${temp}, '${k}', ${d.autoClimateEnabled})">${lbl}</button>
+        `).join('')}
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:10px;font-size:12.5px;">
+        <span>Автоподдержание по датчику</span>
+        <label class="sh-switch">
+          <input type="checkbox" ${d.autoClimateEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="setClimate(${d.id}, ${temp}, '${mode}', this.checked)" />
+          <span class="sh-switch-slider"></span>
+        </label>
+      </div>
+    </div>`;
+  }).join('') : '<div class="sh-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:28px;">Климатические устройства еще не подключены. Добавьте их в разделе <a href="/Home/Devices">«Устройства»</a>.</div>';
+}
+
+async function setClimate(id, targetTemperature, climateMode, autoClimateEnabled) {
+  try {
+    const res = await SmartHome.api(`/api/devices/${id}/command`, {
+      method: 'POST',
+      body: { command: 'set_climate', targetTemperature, climateMode, autoClimateEnabled }
+    });
+    SmartHome.toast('Климат обновлен', res.message, 'success');
+    loadClimate();
+  } catch (e) {
+    SmartHome.toast('Ошибка', e.message, 'danger');
+    loadClimate();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadClimate();
+  SmartHome.on('deviceUpdated', () => loadClimate());
+  SmartHome.on('sensorUpdated', () => loadClimate());
+});
+</script>
+}

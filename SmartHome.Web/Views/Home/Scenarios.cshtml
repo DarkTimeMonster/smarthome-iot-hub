@@ -1,0 +1,99 @@
+@{
+    ViewData["Title"] = "Визуальный конструктор сценариев (Node-RED)";
+    var isAdmin = User.IsInRole("Admin");
+}
+
+<!-- Toolbar -->
+<div class="nr-toolbar">
+    <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;">
+        <label style="font-size:12px;color:var(--text-muted);white-space:nowrap;">Сценарий:</label>
+        <select id="nrScenarioSelect" class="sh-select" style="max-width:300px;"></select>
+        <button class="sh-btn sh-btn-sm" id="nrNewBtn">+ Новый</button>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+            <span>Активен</span>
+            <label class="sh-switch">
+                <input type="checkbox" id="nrEnableToggle" checked />
+                <span class="sh-switch-slider"></span>
+            </label>
+        </label>
+
+        <button class="sh-btn sh-btn-primary sh-btn-sm" id="nrSaveBtn">💾 Сохранить</button>
+        <button class="sh-btn sh-btn-success sh-btn-sm" id="nrRunBtn">▶ Запустить поток</button>
+        @if (isAdmin)
+        {
+            <button class="sh-btn sh-btn-danger sh-btn-sm" id="nrDeleteScenarioBtn">Удалить</button>
+        }
+    </div>
+</div>
+
+<!-- Mobile Pane Switcher (< 920px) -->
+<div class="nr-mobile-tabs" id="nrMobileTabs">
+    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" style="flex:1;" data-pane="canvas" onclick="switchNrMobilePane('canvas')">🧩 Холст</button>
+    <button type="button" class="sh-btn sh-btn-sm" style="flex:1;" data-pane="palette" onclick="switchNrMobilePane('palette')">+ Узлы</button>
+    <button type="button" class="sh-btn sh-btn-sm" style="flex:1;" data-pane="inspector" onclick="switchNrMobilePane('inspector')">⚙️ Свойства</button>
+</div>
+
+<!-- 3-Pane Node-RED Workbench -->
+<div class="nr-workbench" id="nrWorkbench" data-mobile-pane="canvas">
+    <!-- Left Node Palette -->
+    <div class="nr-palette">
+        <div class="nr-panel-head">
+            <span>Палитра узлов</span>
+            <span style="font-size:11px;color:var(--text-muted);">Drag / Click</span>
+        </div>
+        <div class="nr-panel-body" id="nrPaletteBody"></div>
+    </div>
+
+    <!-- Center Flow Canvas -->
+    <div class="nr-canvas-wrap" id="nrCanvasWrap">
+        <div class="nr-stage" id="nrStage">
+            <svg class="nr-svg-layer" id="nrSvgLayer"></svg>
+            <div id="nrNodesLayer"></div>
+        </div>
+        <div class="nr-canvas-controls">
+            <button class="sh-btn sh-btn-sm" id="nrZoomOutBtn" title="Уменьшить">−</button>
+            <span class="sh-pill" id="nrZoomLabel" style="padding:4px 9px;">100%</span>
+            <button class="sh-btn sh-btn-sm" id="nrZoomInBtn" title="Увеличить">+</button>
+            <button class="sh-btn sh-btn-sm" id="nrFitBtn" title="Вписать граф">Вписать</button>
+        </div>
+        <div class="nr-canvas-hint">
+            Тяните от правого порта к левому для связи • Клик по проводу удаляет связь • Del удаляет узел
+        </div>
+    </div>
+
+    <!-- Right Inspector -->
+    <div class="nr-inspector">
+        <div class="nr-panel-head">
+            <span id="nrInspectorTitle">Свойства сценария</span>
+        </div>
+        <div class="nr-panel-body" id="nrInspectorBody"></div>
+    </div>
+</div>
+
+<!-- Live Execution Trace Console -->
+<div class="nr-trace-panel">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="font-weight:700;font-size:13.5px;">🔍 Трассировка выполнения потока в реальном времени</div>
+        <div id="nrTraceSummary" style="font-size:12px;color:var(--text-muted);">Нажмите «▶ Запустить поток» или дождитесь реального события от подключенного датчика (MQTT / HTTP / Webhook)</div>
+    </div>
+    <div class="nr-trace-list" id="nrTraceList">
+        <div style="color:var(--text-muted);font-size:12px;padding:6px 0;">Здесь отобразится пошаговое прохождение графа (ветки ДА/НЕТ, время отклика и выполненные команды устройств).</div>
+    </div>
+</div>
+
+@section Scripts {
+<script src="~/js/flow-editor.js" asp-append-version="true"></script>
+<script>
+function switchNrMobilePane(pane) {
+  const wb = document.getElementById('nrWorkbench');
+  if (wb) wb.setAttribute('data-mobile-pane', pane);
+  document.querySelectorAll('#nrMobileTabs button').forEach(b => {
+    b.classList.toggle('sh-btn-primary', b.dataset.pane === pane);
+  });
+}
+document.addEventListener('DOMContentLoaded', () => FlowEditor.init());
+</script>
+}

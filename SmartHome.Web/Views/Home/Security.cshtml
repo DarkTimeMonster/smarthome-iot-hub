@@ -1,0 +1,137 @@
+@using SmartHome.Web.Extensions
+@{
+    ViewData["Title"] = "Система безопасности и замки";
+    var canArm = User.IsAdminOrOwner();
+}
+
+<div class="sh-card mb-3" id="secBanner">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+        <div style="display:flex;align-items:center;gap:14px;">
+            <div id="secShieldIcon" style="width:54px;height:54px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:26px;background:var(--success-soft);">🛡️</div>
+            <div>
+                <div style="font-size:12px;color:var(--text-muted);">Статус охранного контура</div>
+                <div id="secModeTitle" style="font-size:22px;font-weight:800;">Загрузка...</div>
+                <div id="secUpdatedInfo" style="font-size:12px;color:var(--text-muted);"></div>
+            </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="sh-btn sh-btn-danger" @(canArm ? "" : "disabled") onclick="setSecurity(true, 'Полная охрана')">🔒 Полная охрана</button>
+            <button class="sh-btn sh-btn-primary" @(canArm ? "" : "disabled") onclick="setSecurity(true, 'Ночной режим')">🌙 Ночной режим</button>
+            <button class="sh-btn sh-btn-success" @(canArm ? "" : "disabled") onclick="setSecurity(false, 'Снято с охраны')">🔓 Снять с охраны</button>
+        </div>
+    </div>
+</div>
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🔐 Электронные замки и сирены</h2>
+            @if (canArm) { <a asp-action="Devices" class="sh-btn sh-btn-sm">+ Подключить</a> }
+        </div>
+        <div id="secDevicesList" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🚨 Реальные охранные датчики</h2>
+            @if (canArm) { <a asp-action="Sensors" class="sh-btn sh-btn-sm">+ Подключить</a> }
+        </div>
+        <div id="secSensorsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+</div>
+
+<div class="sh-card">
+    <div class="sh-card-header"><h2 class="sh-card-title">📜 Журнал событий безопасности</h2></div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead><tr><th>Время</th><th>Уровень</th><th>Событие</th><th>Подробности</th></tr></thead>
+            <tbody id="secEventsBody"></tbody>
+        </table>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+async function loadSecurity() {
+  const [st, devices, sensors, events] = await Promise.all([
+    SmartHome.api('/api/security'),
+    SmartHome.api('/api/devices'),
+    SmartHome.api('/api/sensors'),
+    SmartHome.api('/api/events?eventType=SecurityAlert&limit=25')
+  ]);
+
+  document.getElementById('secModeTitle').textContent = st.mode || (st.isArmed ? 'Под охраной' : 'Снято с охраны');
+  document.getElementById('secUpdatedInfo').textContent = `Обновлено: ${SmartHome.fmtTime(st.updatedAt)} (${st.updatedBy || 'система'})`;
+  document.getElementById('secShieldIcon').style.background = st.isArmed ? 'var(--danger-soft)' : 'var(--success-soft)';
+  document.getElementById('secBanner').className = 'sh-card mb-3 ' + (st.isArmed ? 'sh-card-alert' : 'sh-card-active');
+
+  const secDevs = devices.filter(d => d.category === 'Lock' || d.category === 'Security');
+  document.getElementById('secDevicesList').innerHTML = secDevs.length
+    ? secDevs.map(d => {
+        const isLock = d.category === 'Lock';
+        const locked = !!d.isLocked;
+        const active = d.status === 'On';
+        return `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">
+          <div>
+            <div style="font-weight:700;">${SmartHome.esc(d.name)}</div>
+            <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${isLock ? (locked ? 'Заблокирован' : 'Открыт') : (active ? 'Сирена АКТИВНА!' : 'Дежурный режим')}</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${isLock ? `
+              <button class="sh-btn sh-btn-sm ${locked ? 'sh-btn-success' : ''}" ${!d.canControl ? 'disabled' : ''} onclick="secCmd(${d.id}, 'lock')">Закрыть</button>
+              <button class="sh-btn sh-btn-sm ${!locked ? 'sh-btn-danger' : ''}" ${!d.canControl ? 'disabled' : ''} onclick="secCmd(${d.id}, 'unlock')">Открыть</button>
+            ` : `
+              <button class="sh-btn sh-btn-sm ${active ? 'sh-btn-danger' : ''}" ${!d.canControl ? 'disabled' : ''} onclick="secCmd(${d.id}, '${active ? 'turn_off' : 'turn_on'}')">${active ? 'Отключить сирену' : 'Включить'}</button>
+            `}
+          </div>
+        </div>`;
+      }).join('')
+    : '<div style="color:var(--text-muted);font-size:13px;">Замки и сирены еще не подключены. Добавьте их в разделе «Устройства».</div>';
+
+  const secSensors = sensors.filter(s => s.isSecuritySensor);
+  document.getElementById('secSensorsList').innerHTML = secSensors.length
+    ? secSensors.map(s => `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid ${s.isTriggered ? 'var(--danger)' : 'var(--border)'};">
+        <div>
+          <div style="font-weight:700;">${SmartHome.esc(s.name)}</div>
+          <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(s.roomName)} • ${SmartHome.esc(s.sourceProtocol)} • ${SmartHome.fmtTime(s.lastUpdatedAt)}</div>
+        </div>
+        <span class="sh-pill ${!s.isOnline ? 'sh-pill-warning' : (s.isTriggered ? 'sh-pill-danger' : 'sh-pill-success')}">
+          ${!s.isOnline ? 'Ожидание сигнала' : (s.isTriggered ? 'ТРЕВОГА' : 'Норма')}
+        </span>
+      </div>`).join('')
+    : '<div style="color:var(--text-muted);font-size:13px;">Охранные датчики (движения, герконы дверей/окон) еще не подключены. Добавьте их в разделе «Датчики и телеметрия».</div>';
+
+  document.getElementById('secEventsBody').innerHTML = events.length
+    ? events.map(e => `<tr>
+        <td style="white-space:nowrap;">${SmartHome.fmtTime(e.createdAt)}</td>
+        <td><span class="sh-pill ${SmartHome.severityClass(e.severity)}">${SmartHome.esc(e.severity)}</span></td>
+        <td><strong>${SmartHome.esc(e.title)}</strong></td>
+        <td style="color:var(--text-muted);">${SmartHome.esc(e.message)}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Событий безопасности пока нет.</td></tr>';
+}
+
+async function setSecurity(isArmed, mode) {
+  try {
+    await SmartHome.api('/api/security/arm', { method: 'POST', body: { isArmed, mode } });
+    SmartHome.toast('Охрана', mode, isArmed ? 'warning' : 'success');
+    loadSecurity();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function secCmd(id, command) {
+  try {
+    const res = await SmartHome.api(`/api/devices/${id}/command`, { method: 'POST', body: { command } });
+    SmartHome.toast('Безопасность', res.message, 'success');
+    loadSecurity();
+  } catch (e) { SmartHome.toast('Ошибка связи', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadSecurity();
+  ['securityUpdated', 'sensorUpdated', 'deviceUpdated', 'eventCreated'].forEach(ev => SmartHome.on(ev, () => loadSecurity()));
+});
+</script>
+}

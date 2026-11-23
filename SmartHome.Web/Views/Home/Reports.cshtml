@@ -1,0 +1,170 @@
+@using SmartHome.Web.Extensions
+@{
+    ViewData["Title"] = "Отчеты, аналитика и резервное копирование БД";
+    var canBackup = User.IsAdminOrOwner();
+}
+
+<!-- Export Action Bar -->
+<div class="sh-card mb-3">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+            <h2 class="sh-card-title">📑 Выгрузка аналитических отчетов</h2>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">
+                Экспорт сводки, каталога устройств, датчиков, энергопотребления и журнала событий в формате Excel (.xlsx) и CSV (UTF-8 BOM).
+            </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <a href="/api/reports/export/excel" class="sh-btn sh-btn-success">⬇ Полный отчет Excel (.xlsx)</a>
+            <a href="/api/reports/export/csv?section=devices" class="sh-btn">CSV: Устройства</a>
+            <a href="/api/reports/export/csv?section=energy" class="sh-btn">CSV: Энергия</a>
+            <a href="/api/reports/export/csv?section=events" class="sh-btn">CSV: Журнал</a>
+        </div>
+    </div>
+</div>
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">📊 Устройства по категориям</h2></div>
+        <div style="height:240px;"><canvas id="repCatChart"></canvas></div>
+    </div>
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">⚡ Статистика срабатывания сценариев</h2></div>
+        <div class="sh-table-wrap">
+            <table class="sh-table">
+                <thead><tr><th>Сценарий</th><th>Статус</th><th>Запусков</th><th>Последний результат</th></tr></thead>
+                <tbody id="repScenariosBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">📡 Частота срабатываний датчиков</h2></div>
+        <div id="repSensorStats" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">⚠️ Отчет о сбоях и критических событиях</h2></div>
+        <div id="repFaults" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;"></div>
+    </div>
+</div>
+
+@if (canBackup)
+{
+<div class="sh-card">
+    <div class="sh-card-header">
+        <div>
+            <h2 class="sh-card-title">💾 Резервное копирование и восстановление PostgreSQL</h2>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                Создает SQL-дамп через <code>pg_dump</code> (PostgreSQL 18) и переносимый JSON-снимок конфигурации устройств и сценариев.
+            </div>
+        </div>
+        <button class="sh-btn sh-btn-primary" onclick="createBackup()">+ Создать резервную копию</button>
+    </div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead><tr><th>Имя файла</th><th>Формат</th><th>Размер</th><th>Создан</th><th>Действия</th></tr></thead>
+            <tbody id="backupsTableBody"></tbody>
+        </table>
+    </div>
+</div>
+}
+
+@section Scripts {
+<script>
+const canBackup = @(canBackup ? "true" : "false");
+let catChart = null;
+
+async function loadReports() {
+  const data = await SmartHome.api('/api/analytics');
+
+  // Category chart
+  const ctx = document.getElementById('repCatChart');
+  if (catChart) catChart.destroy();
+  catChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: data.devicesByCategory.map(c => SmartHome.categoryRu(c.category)),
+      datasets: [
+        { label: 'Всего', data: data.devicesByCategory.map(c => c.total), backgroundColor: 'rgba(14,165,233,0.6)', borderRadius: 5 },
+        { label: 'Активно', data: data.devicesByCategory.map(c => c.active), backgroundColor: 'rgba(16,185,129,0.75)', borderRadius: 5 }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { ticks: { color: '#94a7c4' }, grid: { display: false } },
+        y: { beginAtZero: true, ticks: { stepSize: 1, color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.12)' } }
+      },
+      plugins: { legend: { labels: { color: '#94a7c4' } } }
+    }
+  });
+
+  document.getElementById('repScenariosBody').innerHTML = data.scenariosStats.map(s => `
+    <tr>
+      <td><strong>${SmartHome.esc(s.name)}</strong></td>
+      <td><span class="sh-pill ${s.isEnabled ? 'sh-pill-success' : ''}">${s.isEnabled ? 'Вкл' : 'Выкл'}</span></td>
+      <td>${s.executionCount}</td>
+      <td style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(s.lastStatus || '—')}</td>
+    </tr>`).join('');
+
+  document.getElementById('repSensorStats').innerHTML = data.sensorTriggerStats.length
+    ? data.sensorTriggerStats.map(s => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:9px;background:var(--surface-2);">
+        <span>${SmartHome.esc(s.name)}</span>
+        <span class="sh-pill sh-pill-accent">${s.triggers} событий</span>
+      </div>`).join('')
+    : '<div style="color:var(--text-muted);font-size:13px;">Событий по датчикам пока немного.</div>';
+
+  document.getElementById('repFaults').innerHTML = data.faultReports.length
+    ? data.faultReports.map(f => `
+      <div style="padding:9px 12px;border-radius:9px;background:var(--surface-2);border-left:3px solid var(--danger);">
+        <div style="display:flex;justify-content:space-between;gap:8px;">
+          <strong style="font-size:12.5px;">${SmartHome.esc(f.title)}</strong>
+          <span style="font-size:11px;color:var(--text-muted);">${SmartHome.fmtTime(f.createdAt)}</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">${SmartHome.esc(f.message)}</div>
+      </div>`).join('')
+    : '<div style="color:var(--success);font-size:13px;">Критических сбоев не зафиксировано.</div>';
+
+  if (canBackup) loadBackups();
+}
+
+async function loadBackups() {
+  const list = await SmartHome.api('/api/backup');
+  document.getElementById('backupsTableBody').innerHTML = list.length
+    ? list.map(b => `
+      <tr>
+        <td style="font-family:monospace;">${SmartHome.esc(b.fileName)}</td>
+        <td><span class="sh-pill ${b.format === 'SQL' ? 'sh-pill-purple' : 'sh-pill-accent'}">${SmartHome.esc(b.format)}</span></td>
+        <td>${(b.sizeBytes / 1024).toFixed(1)} КБ</td>
+        <td style="font-size:12px;color:var(--text-muted);">${SmartHome.fmtTime(b.createdAt)}</td>
+        <td style="display:flex;gap:6px;">
+          <a href="/api/backup/download/${encodeURIComponent(b.fileName)}" class="sh-btn sh-btn-sm">Скачать</a>
+          ${b.format === 'JSON' ? `<button class="sh-btn sh-btn-sm sh-btn-primary" onclick="restoreBackup('${SmartHome.esc(b.fileName)}')">Восстановить</button>` : ''}
+        </td>
+      </tr>`).join('')
+    : '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">Резервные копии еще не создавались.</td></tr>';
+}
+
+async function createBackup() {
+  try {
+    const info = await SmartHome.api('/api/backup/create', { method: 'POST' });
+    SmartHome.toast('Резервная копия создана', `${info.fileName} (${(info.sizeBytes/1024).toFixed(1)} КБ)`, 'success');
+    loadBackups();
+  } catch (e) { SmartHome.toast('Ошибка бэкапа', e.message, 'danger'); }
+}
+
+async function restoreBackup(fileName) {
+  if (!confirm(`Восстановить конфигурацию устройств и сценариев из «${fileName}»?`)) return;
+  try {
+    const res = await SmartHome.api('/api/backup/restore', { method: 'POST', body: { fileName } });
+    SmartHome.toast('Восстановление выполнено', res.message, 'success');
+  } catch (e) { SmartHome.toast('Ошибка восстановления', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', loadReports);
+</script>
+}

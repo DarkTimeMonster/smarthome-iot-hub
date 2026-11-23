@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: smarthome-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smarthome_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smarthome_strong_pass}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d smarthome_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: smarthome-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      PORT: "8080"
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-smarthome_strong_pass}@postgres:5432/smarthome_db
+      SmartHome__BackupDirectory: /app/data/backups
+      DATA_PROTECTION_DIR: /app/data/keys
+    volumes:
+      - hub_data:/app/data
+
+volumes:
+  pg_data:
+  hub_data:

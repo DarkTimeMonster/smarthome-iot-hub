@@ -1,0 +1,11 @@
+@{
+    ViewData["Title"] = "Доступ запрещен";
+}
+<div class="sh-card" style="max-width:520px;margin:40px auto;text-align:center;">
+    <div class="sh-pill sh-pill-danger mb-3">403 — Недостаточно прав</div>
+    <h2>Доступ к разделу ограничен</h2>
+    <p style="color:var(--text-muted);">
+        Ваша текущая роль не предусматривает доступ к данной функции. Обратитесь к Владельцу (Администратору) дома для изменения прав доступа.
+    </p>
+    <a asp-controller="Home" asp-action="Index" class="sh-btn sh-btn-primary">На главную панель</a>
+</div>

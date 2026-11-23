@@ -1,0 +1,54 @@
+@{
+    ViewData["Title"] = "Вход в систему";
+}
+<div class="sh-auth-page">
+    <div class="sh-auth-card">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:22px;">
+            <div class="sh-brand-logo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><circle cx="12" cy="14" r="2.2"/></svg>
+            </div>
+            <div>
+                <h2 style="margin:0;font-size:20px;font-weight:800;">SmartHome IoT Hub</h2>
+                <div style="font-size:12px;color:var(--text-muted);">Система «Умный дом» и визуальный конструктор сценариев</div>
+            </div>
+        </div>
+
+        @if (ViewBag.Error != null)
+        {
+            <div class="sh-pill sh-pill-danger w-100 mb-3" style="border-radius:10px;padding:10px 12px;justify-content:flex-start;">
+                @ViewBag.Error
+            </div>
+        }
+
+        <form asp-action="Login" method="post">
+            <input type="hidden" name="returnUrl" value="@ViewData["ReturnUrl"]" />
+            <div class="mb-3">
+                <label class="sh-label" for="loginInp">Логин</label>
+                <input id="loginInp" name="login" class="sh-input" value="@ViewBag.LoginValue" required autofocus placeholder="admin" />
+            </div>
+            <div class="mb-3">
+                <label class="sh-label" for="passInp">Пароль</label>
+                <input id="passInp" name="password" type="password" class="sh-input" required placeholder="••••••••" />
+            </div>
+            <button type="submit" class="sh-btn sh-btn-primary w-100" style="padding:10px;">Войти в панель управления</button>
+        </form>
+
+        <div style="text-align:center;margin-top:14px;font-size:13px;color:var(--text-muted);">
+            Нет учетной записи? <a asp-action="Register">Зарегистрироваться</a>
+        </div>
+
+        <div class="sh-demo-box">
+            <div style="font-weight:700;margin-bottom:6px;color:var(--text);">Учетные записи (нажмите для подстановки):</div>
+            <div class="sh-demo-row" onclick="fillDemo('admin','Admin123!')"><span><strong>admin</strong> / Admin123!</span><span class="sh-pill sh-pill-danger" style="padding:1px 7px;font-size:10px;">Владелец (Админ)</span></div>
+            <div class="sh-demo-row" onclick="fillDemo('family','Family123!')"><span><strong>family</strong> / Family123!</span><span class="sh-pill sh-pill-success" style="padding:1px 7px;font-size:10px;">Член семьи</span></div>
+        </div>
+    </div>
+</div>
+@section Scripts {
+<script>
+function fillDemo(u, p) {
+  document.getElementById('loginInp').value = u;
+  document.getElementById('passInp').value = p;
+}
+</script>
+}

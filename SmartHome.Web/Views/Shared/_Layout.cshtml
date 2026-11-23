@@ -1,0 +1,238 @@
+﻿@using SmartHome.Web.Extensions
+@using SmartHome.Web.Services
+@{
+    var title = ViewData["Title"]?.ToString() ?? "SmartHome IoT Hub";
+    var action = ViewContext.RouteData.Values["action"]?.ToString() ?? "Index";
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString() ?? "Home";
+    var isAuth = User.Identity?.IsAuthenticated == true;
+    var role = User.GetUserRole().ToString();
+    var isAdminOrOwner = User.IsAdminOrOwner();
+    var fullName = User.GetFullName();
+    var prefs = UserCookiePrefsHelper.Read(Context.Request);
+    var roleRu = role == "Admin" ? "Владелец (Админ)" : "Член семьи";
+    string NavClass(string act) => controller == "Home" && action == act ? "sh-nav-link active" : "sh-nav-link";
+}
+<!DOCTYPE html>
+<html lang="ru" data-theme="@prefs.Theme">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="@(prefs.Theme == "light" ? "#f1f5f9" : "#0d121c")" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="~/manifest.json" />
+    <title>@title — SmartHome IoT Hub</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/smarthome.css" asp-append-version="true" />
+</head>
+<body data-authenticated="@(isAuth ? "true" : "false")" data-user-role="@role">
+@if (!isAuth)
+{
+    @RenderBody()
+}
+else
+{
+<div class="sh-shell">
+    <div class="sh-sidebar-backdrop" id="shSidebarBackdrop"></div>
+    <aside class="sh-sidebar" id="shSidebar">
+        <div class="sh-brand">
+            <div class="sh-brand-logo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><circle cx="12" cy="14" r="2.2"/></svg>
+            </div>
+            <div>
+                <div class="sh-brand-title">SmartHome Hub</div>
+                <div class="sh-brand-sub">Real IoT &amp; Flow Engine</div>
+            </div>
+        </div>
+
+        <nav class="sh-nav">
+            <div class="sh-nav-section">Управление домом</div>
+            <a asp-controller="Home" asp-action="Index" class="@NavClass("Index")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+                <span>Обзор (Dashboard)</span>
+            </a>
+            <a asp-controller="Home" asp-action="Devices" class="@NavClass("Devices")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M14 12h4"/></svg>
+                <span>Устройства</span>
+            </a>
+            <a asp-controller="Home" asp-action="Lighting" class="@NavClass("Lighting")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg>
+                <span>Освещение и группы</span>
+            </a>
+            <a asp-controller="Home" asp-action="Climate" class="@NavClass("Climate")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+                <span>Климат</span>
+            </a>
+            <a asp-controller="Home" asp-action="Security" class="@NavClass("Security")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span>Безопасность и замки</span>
+            </a>
+
+            <div class="sh-nav-section">Автоматизация и IoT</div>
+            <a asp-controller="Home" asp-action="Scenarios" class="@NavClass("Scenarios")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="6" height="6" rx="1.5"/><rect x="16" y="4" width="6" height="6" rx="1.5"/><rect x="16" y="14" width="6" height="6" rx="1.5"/><path d="M8 7h8M12 7v10h4"/></svg>
+                <span>Конструктор потоков</span>
+                <span class="sh-nav-badge">Flow</span>
+            </a>
+            <a asp-controller="Home" asp-action="Sensors" class="@NavClass("Sensors")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-9 4 18 3-9h6"/></svg>
+                <span>Датчики и телеметрия</span>
+            </a>
+
+            <div class="sh-nav-section">Аналитика и журнал</div>
+            <a asp-controller="Home" asp-action="Energy" class="@NavClass("Energy")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                <span>Энергопотребление</span>
+            </a>
+            <a asp-controller="Home" asp-action="Events" class="@NavClass("Events")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span>Журнал и уведомления</span>
+            </a>
+            <a asp-controller="Home" asp-action="Reports" class="@NavClass("Reports")">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+                <span>Отчеты и Бэкап БД</span>
+            </a>
+
+            @if (isAdminOrOwner)
+            {
+                <div class="sh-nav-section">Система и интеграции</div>
+                <a asp-controller="Home" asp-action="Integrations" class="@NavClass("Integrations")">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span>Интеграции и сеть</span>
+                </a>
+                <a asp-controller="Home" asp-action="Users" class="@NavClass("Users")">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <span>Пользователи и права</span>
+                </a>
+                <a href="/swagger" target="_blank" class="sh-nav-link">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    <span>REST API (Swagger)</span>
+                </a>
+            }
+        </nav>
+
+        <div class="sh-sidebar-footer">
+            <div style="font-weight:600;color:var(--text);">@fullName</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
+                <span class="sh-pill sh-pill-accent" style="padding:2px 8px;font-size:11px;">@roleRu</span>
+                <form asp-controller="Account" asp-action="Logout" method="post" style="margin:0;">
+                    <button type="submit" class="sh-btn sh-btn-sm sh-btn-ghost" style="color:var(--danger);">Выйти</button>
+                </form>
+            </div>
+        </div>
+    </aside>
+
+    <div class="sh-main">
+        <header class="sh-topbar">
+            <div class="sh-topbar-left">
+                <button class="sh-btn sh-btn-icon sh-mobile-toggle" id="mobileMenuBtn" aria-label="Меню">☰</button>
+                <h1 class="sh-page-title">@title</h1>
+                <span id="signalrStatusPill" class="sh-pill sh-pill-warning d-none d-md-inline-flex">
+                    <span class="sh-dot"></span> Подключение...
+                </span>
+            </div>
+
+            <div class="sh-topbar-right">
+                <button class="sh-btn sh-btn-sm d-none d-md-inline-flex" onclick="SmartHome.openPhoneQrModal()" title="Открыть умный дом на телефоне по QR-коду">
+                    📱 На телефоне
+                </button>
+
+                @if (isAdminOrOwner)
+                {
+                    <a asp-controller="Home" asp-action="Integrations" id="topbarMqttPill" class="sh-pill d-none d-xl-inline-flex" title="Статус MQTT-брокера">
+                        <span class="sh-dot"></span> MQTT
+                    </a>
+                }
+
+                <a asp-controller="Home" asp-action="Security" id="topbarSecurityPill" class="sh-pill sh-pill-success d-none d-lg-inline-flex" title="Режим безопасности">
+                    <span class="sh-dot"></span> Снято с охраны
+                </a>
+
+                <button class="sh-btn sh-btn-icon" id="themeToggleBtn" title="Переключить тему"></button>
+
+                <div class="sh-dropdown">
+                    <button class="sh-btn sh-btn-icon" id="notifBellBtn" style="position:relative;" title="Уведомления">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                        <span class="sh-notif-badge" id="notifBadge" style="display:none;">0</span>
+                    </button>
+                    <div class="sh-dropdown-menu" id="notifMenu">
+                        <div style="padding:11px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+                            <strong>Уведомления</strong>
+                            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="SmartHome.markAllNotifsRead()">Прочитать все</button>
+                        </div>
+                        <div id="notifList"></div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main class="sh-content">
+            @RenderBody()
+        </main>
+    </div>
+</div>
+
+<!-- Native-Feel Mobile Bottom Navigation Bar (< 920px) -->
+<nav class="sh-bottom-nav" aria-label="Мобильная навигация">
+    <a asp-controller="Home" asp-action="Index" class="sh-bnav-item @(controller == "Home" && action == "Index" ? "active" : "")">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        <span>Обзор</span>
+    </a>
+    <a asp-controller="Home" asp-action="Devices" class="sh-bnav-item @(controller == "Home" && action == "Devices" ? "active" : "")">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M14 12h4"/></svg>
+        <span>Устройства</span>
+    </a>
+    <a asp-controller="Home" asp-action="Sensors" class="sh-bnav-item @(controller == "Home" && action == "Sensors" ? "active" : "")">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h4l3-9 4 18 3-9h6"/></svg>
+        <span>Датчики</span>
+    </a>
+    <a asp-controller="Home" asp-action="Scenarios" class="sh-bnav-item @(controller == "Home" && action == "Scenarios" ? "active" : "")">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="6" height="6" rx="1.5"/><rect x="16" y="4" width="6" height="6" rx="1.5"/><rect x="16" y="14" width="6" height="6" rx="1.5"/><path d="M8 7h8M12 7v10h4"/></svg>
+        <span>Потоки</span>
+    </a>
+    <button type="button" class="sh-bnav-item" id="mobileBottomMenuBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span>Меню</span>
+    </button>
+</nav>
+
+<!-- Phone QR-Code Modal (Zero IP typing!) -->
+<div class="sh-modal-backdrop" id="phoneQrModal">
+    <div class="sh-modal" style="max-width:440px;">
+        <div class="sh-modal-header">
+            <strong>📱 Открыть умный дом на телефоне</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="SmartHome.closePhoneQrModal()">✕</button>
+        </div>
+        <div class="sh-modal-body" style="text-align:center;">
+            <p style="font-size:13px;color:var(--text-muted);margin-top:0;">
+                Подключите телефон к вашему домашнему Wi-Fi и просто <strong>наведите камеру на QR-код</strong> — вводить адрес вручную не нужно!
+            </p>
+            <div class="sh-qr-box mb-3" id="globalQrContainer">
+                <span style="color:#475569;font-size:12px;">Генерация QR...</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+                На телефоне можно нажать <em>«Добавить на экран Домой»</em>, чтобы пользоваться как приложением.
+            </div>
+            <details style="text-align:left;border:1px solid var(--border);border-radius:10px;padding:8px 11px;background:var(--surface-2);">
+                <summary style="cursor:pointer;font-size:12px;color:var(--text-muted);">Показать прямую ссылку (если нет камеры)</summary>
+                <div style="display:flex;gap:6px;margin-top:8px;">
+                    <input id="globalLanUrlInput" class="sh-input" readonly style="font-family:monospace;font-size:12px;" />
+                    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="SmartHome.copyGlobalLanUrl()">Копир.</button>
+                </div>
+            </details>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn sh-btn-primary" onclick="SmartHome.closePhoneQrModal()">Готово</button>
+        </div>
+    </div>
+</div>
+
+<div class="sh-toast-stack" id="shToastStack"></div>
+}
+
+<script src="~/lib/signalr/signalr.min.js"></script>
+<script src="~/lib/chartjs/chart.umd.min.js"></script>
+<script src="~/js/smarthome.js" asp-append-version="true"></script>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

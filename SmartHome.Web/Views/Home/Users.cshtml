@@ -1,0 +1,217 @@
+@{
+    ViewData["Title"] = "Пользователи, роли и права доступа";
+}
+
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <div>
+            <h2 class="sh-card-title">👥 Учетные записи и ролевая модель (RBAC)</h2>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                2 роли (как в Home Assistant): <strong>Владелец (Админ)</strong> — полный доступ к дому, комнатам, устройствам, охране и бэкапам; <strong>Член семьи</strong> — управление устройствами согласно матрице прав ниже.
+            </div>
+        </div>
+        <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="openUserModal()">+ Новый пользователь</button>
+    </div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead><tr><th>Логин</th><th>ФИО</th><th>Email</th><th>Роль</th><th>Статус</th><th>Последний вход</th><th>Действия</th></tr></thead>
+            <tbody id="usersTableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Per-Device Permissions Matrix -->
+<div class="sh-card">
+    <div class="sh-card-header">
+        <div>
+            <h2 class="sh-card-title">🔑 Матрица индивидуальных прав доступа к устройствам</h2>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                Выберите пользователя с ролью «Член семьи», чтобы разрешить или ограничить просмотр и управление конкретными устройствами (например, запретить замки и охрану).
+            </div>
+        </div>
+        <select id="permUserSelect" class="sh-select" style="max-width:280px;" onchange="renderPermMatrix()"></select>
+    </div>
+    <div class="sh-table-wrap">
+        <table class="sh-table">
+            <thead><tr><th>Устройство</th><th>Помещение</th><th>Категория</th><th>Просмотр</th><th>Управление</th></tr></thead>
+            <tbody id="permMatrixBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<!-- User Modal -->
+<div class="sh-modal-backdrop" id="userModal">
+    <div class="sh-modal">
+        <div class="sh-modal-header">
+            <strong id="uModalTitle">Новый пользователь</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="closeUserModal()">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <input type="hidden" id="uId" />
+            <div class="mb-3"><label class="sh-label">Логин</label><input id="uLogin" class="sh-input" /></div>
+            <div class="mb-3"><label class="sh-label">ФИО</label><input id="uFullName" class="sh-input" /></div>
+            <div class="mb-3"><label class="sh-label">Email</label><input id="uEmail" type="email" class="sh-input" /></div>
+            <div class="sh-grid-2 mb-3">
+                <div>
+                    <label class="sh-label">Роль</label>
+                    <select id="uRole" class="sh-select">
+                        <option value="Admin">Владелец (Админ)</option>
+                        <option value="FamilyMember" selected>Член семьи</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="sh-label" id="uPassLabel">Пароль</label>
+                    <input id="uPassword" type="password" class="sh-input" placeholder="Минимум 6 символов" />
+                </div>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="uActive" checked /> Учетная запись активна</label>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn" onclick="closeUserModal()">Отмена</button>
+            <button class="sh-btn sh-btn-primary" onclick="saveUser()">Сохранить</button>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let allUsers = [];
+let allDevices = [];
+
+async function loadUsersPage() {
+  const [users, devices] = await Promise.all([
+    SmartHome.api('/api/users'),
+    SmartHome.api('/api/devices')
+  ]);
+  allUsers = users;
+  allDevices = devices;
+
+  document.getElementById('usersTableBody').innerHTML = allUsers.map(u => `
+    <tr>
+      <td><strong>${SmartHome.esc(u.login)}</strong></td>
+      <td>${SmartHome.esc(u.fullName)}</td>
+      <td style="color:var(--text-muted);">${SmartHome.esc(u.email)}</td>
+      <td><span class="sh-pill ${u.role === 'Admin' ? 'sh-pill-danger' : (u.role === 'Owner' ? 'sh-pill-accent' : (u.role === 'FamilyMember' ? 'sh-pill-success' : 'sh-pill-warning'))}">${SmartHome.roleRu(u.role)}</span></td>
+      <td><span class="sh-pill ${u.isActive ? 'sh-pill-success' : 'sh-pill-danger'}">${u.isActive ? 'Активен' : 'Заблокирован'}</span></td>
+      <td style="font-size:12px;color:var(--text-muted);">${SmartHome.fmtTime(u.lastLoginAt)}</td>
+      <td style="display:flex;gap:6px;">
+        <button class="sh-btn sh-btn-sm" onclick="openUserModal(${u.id})">Изменить</button>
+        <button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteUser(${u.id}, '${SmartHome.esc(u.login)}')">Удалить</button>
+      </td>
+    </tr>`).join('');
+
+  const sel = document.getElementById('permUserSelect');
+  const prev = sel.value;
+  const limitedUsers = allUsers.filter(u => u.role === 'FamilyMember');
+  const list = limitedUsers.length ? limitedUsers : allUsers;
+  sel.innerHTML = list.map(u => `<option value="${u.id}">${SmartHome.esc(u.fullName)} (${SmartHome.roleRu(u.role)})</option>`).join('');
+  if (prev && list.some(u => String(u.id) === prev)) sel.value = prev;
+  renderPermMatrix();
+}
+
+function renderPermMatrix() {
+  const uid = Number(document.getElementById('permUserSelect').value);
+  const user = allUsers.find(u => u.id === uid);
+  if (!user) return;
+  const fullAccess = user.role === 'Admin';
+  if (!allDevices.length) {
+    document.getElementById('permMatrixBody').innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">Подключите хотя бы одно устройство, чтобы настраивать права доступа к нему.</td></tr>';
+    return;
+  }
+
+  document.getElementById('permMatrixBody').innerHTML = allDevices.map(d => {
+    const p = (user.permissions || []).find(x => x.deviceId === d.id);
+    const canView = fullAccess ? true : (p ? p.canView : user.role === 'FamilyMember');
+    const canControl = fullAccess ? true : (p ? p.canControl : false);
+    return `
+      <tr>
+        <td><strong>${SmartHome.esc(d.name)}</strong></td>
+        <td>${SmartHome.esc(d.roomName)}</td>
+        <td>${SmartHome.categoryRu(d.category)}</td>
+        <td>
+          <label class="sh-switch">
+            <input type="checkbox" ${canView ? 'checked' : ''} ${fullAccess ? 'disabled' : ''} onchange="updatePerm(${uid}, ${d.id}, this.checked, ${canControl})" />
+            <span class="sh-switch-slider"></span>
+          </label>
+        </td>
+        <td>
+          <label class="sh-switch">
+            <input type="checkbox" ${canControl ? 'checked' : ''} ${fullAccess ? 'disabled' : ''} onchange="updatePerm(${uid}, ${d.id}, ${canView || true}, this.checked)" />
+            <span class="sh-switch-slider"></span>
+          </label>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function updatePerm(userId, deviceId, canView, canControl) {
+  try {
+    await SmartHome.api('/api/users/permissions', {
+      method: 'PUT',
+      body: { userId, deviceId, canView: canControl ? true : canView, canControl }
+    });
+    SmartHome.toast('Разрешение обновлено', '', 'success');
+    await loadUsersPage();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+function openUserModal(id = null) {
+  const u = id ? allUsers.find(x => x.id === id) : null;
+  document.getElementById('uModalTitle').textContent = u ? `Редактирование: ${u.login}` : 'Создание пользователя';
+  document.getElementById('uId').value = u?.id || '';
+  document.getElementById('uLogin').value = u?.login || '';
+  document.getElementById('uLogin').disabled = !!u;
+  document.getElementById('uFullName').value = u?.fullName || '';
+  document.getElementById('uEmail').value = u?.email || '';
+  document.getElementById('uRole').value = u?.role || 'FamilyMember';
+  document.getElementById('uPassword').value = '';
+  document.getElementById('uPassLabel').textContent = u ? 'Новый пароль (необязательно)' : 'Пароль';
+  document.getElementById('uActive').checked = u ? u.isActive : true;
+  document.getElementById('userModal').classList.add('open');
+}
+function closeUserModal() { document.getElementById('userModal').classList.remove('open'); }
+
+async function saveUser() {
+  const id = document.getElementById('uId').value;
+  try {
+    if (id) {
+      await SmartHome.api(`/api/users/${id}`, {
+        method: 'PUT',
+        body: {
+          fullName: document.getElementById('uFullName').value,
+          email: document.getElementById('uEmail').value,
+          role: document.getElementById('uRole').value,
+          isActive: document.getElementById('uActive').checked,
+          newPassword: document.getElementById('uPassword').value || null
+        }
+      });
+    } else {
+      await SmartHome.api('/api/users', {
+        method: 'POST',
+        body: {
+          login: document.getElementById('uLogin').value,
+          password: document.getElementById('uPassword').value,
+          fullName: document.getElementById('uFullName').value,
+          email: document.getElementById('uEmail').value,
+          role: document.getElementById('uRole').value
+        }
+      });
+    }
+    closeUserModal();
+    SmartHome.toast('Пользователь сохранен', '', 'success');
+    loadUsersPage();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function deleteUser(id, login) {
+  if (!confirm(`Удалить пользователя «${login}»?`)) return;
+  try {
+    await SmartHome.api(`/api/users/${id}`, { method: 'DELETE' });
+    SmartHome.toast('Пользователь удален', login, 'warning');
+    loadUsersPage();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+document.addEventListener('DOMContentLoaded', loadUsersPage);
+</script>
+}

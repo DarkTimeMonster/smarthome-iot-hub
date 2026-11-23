@@ -1,0 +1,143 @@
+@{
+    ViewData["Title"] = "Энергопотребление и энергосбережение";
+}
+
+<div class="sh-kpi-grid">
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--warning-soft);color:var(--warning);">⚡</div><div><div class="sh-kpi-label">Текущая нагрузка</div><div class="sh-kpi-value" id="enWatts">— Вт</div><div class="sh-kpi-sub">Сумма активных приборов</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--accent-soft);color:var(--accent);">🔋</div><div><div class="sh-kpi-label">Расход за период</div><div class="sh-kpi-value" id="enKwh">— кВт·ч</div><div class="sh-kpi-sub" id="enPeriodSub">За последние 24 часа</div></div></div>
+    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--success-soft);color:var(--success);">₽</div><div><div class="sh-kpi-label">Оценка затрат (5,40 ₽/кВт·ч)</div><div class="sh-kpi-value" id="enCost">— ₽</div><div class="sh-kpi-sub">Прогноз за 30 дн.: <span id="enMonthCost">—</span> ₽</div></div></div>
+</div>
+
+<div class="sh-grid-2 mb-3">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📊 Почасовая динамика нагрузки</h2>
+            <select id="enHoursSel" class="sh-select" style="max-width:160px;" onchange="onPeriodChange()">
+                <option value="24">24 часа</option>
+                <option value="72">3 дня</option>
+                <option value="168">7 дней</option>
+            </select>
+        </div>
+        <div style="height:260px;"><canvas id="enHourlyChart"></canvas></div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">🏠 Распределение по помещениям</h2></div>
+        <div style="height:260px;"><canvas id="enRoomChart"></canvas></div>
+    </div>
+</div>
+
+<div class="sh-grid-2">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🔌 Потребление по устройствам</h2>
+            <a href="/api/reports/export/csv?section=energy" class="sh-btn sh-btn-sm">Экспорт CSV</a>
+        </div>
+        <div class="sh-table-wrap">
+            <table class="sh-table">
+                <thead><tr><th>Устройство</th><th>Мощность</th><th>Расход</th><th>Доля</th></tr></thead>
+                <tbody id="enDeviceTable"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header"><h2 class="sh-card-title">🌿 Рекомендации по оптимизации энергопотребления</h2></div>
+        <div id="enRecs" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+let hourlyChart = null, roomChart = null;
+
+function onPeriodChange() {
+  const hours = Number(document.getElementById('enHoursSel').value);
+  SmartHome.savePrefs({ energyPeriodHours: hours });
+  loadEnergy();
+}
+
+async function loadEnergy() {
+  const hours = Number(document.getElementById('enHoursSel').value);
+  const data = await SmartHome.api(`/api/energy?hours=${hours}`);
+
+  document.getElementById('enWatts').textContent = `${data.currentTotalWatts} Вт`;
+  document.getElementById('enKwh').textContent = `${data.totalKwh24h} кВт·ч`;
+  document.getElementById('enPeriodSub').textContent = `За последние ${hours} ч`;
+  document.getElementById('enCost').textContent = `${data.estimatedDailyCostRub} ₽`;
+  document.getElementById('enMonthCost').textContent = (data.estimatedDailyCostRub * (24 / hours) * 30).toFixed(0);
+
+  const ctx1 = document.getElementById('enHourlyChart');
+  if (hourlyChart) hourlyChart.destroy();
+  hourlyChart = new Chart(ctx1, {
+    type: 'bar',
+    data: {
+      labels: data.hourlyDynamics.map(x => x.label),
+      datasets: [{
+        label: 'Мощность (Вт)',
+        data: data.hourlyDynamics.map(x => x.totalWatts),
+        backgroundColor: 'rgba(14, 165, 233, 0.55)',
+        borderColor: '#0ea5e9',
+        borderWidth: 1,
+        borderRadius: 5
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#94a7c4' }, grid: { display: false } },
+        y: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.12)' } }
+      }
+    }
+  });
+
+  const ctx2 = document.getElementById('enRoomChart');
+  if (roomChart) roomChart.destroy();
+  roomChart = new Chart(ctx2, {
+    type: 'doughnut',
+    data: {
+      labels: data.byRoom.map(r => `${r.name} (${r.sharePercent}%)`),
+      datasets: [{
+        data: data.byRoom.map(r => r.totalKwh),
+        backgroundColor: ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b'],
+        borderWidth: 0
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: 'right', labels: { color: '#94a7c4' } } }
+    }
+  });
+
+  document.getElementById('enDeviceTable').innerHTML = data.byDevice.length
+    ? data.byDevice.map(d => `
+      <tr>
+        <td><strong>${SmartHome.esc(d.name)}</strong></td>
+        <td>${d.powerWatts} Вт</td>
+        <td>${d.totalKwh} кВт·ч</td>
+        <td style="min-width:110px;">
+          <div style="font-size:11.5px;margin-bottom:3px;">${d.sharePercent}%</div>
+          <div style="height:6px;border-radius:99px;background:var(--surface-3);overflow:hidden;">
+            <div style="height:100%;width:${Math.min(100, d.sharePercent)}%;background:var(--accent);"></div>
+          </div>
+        </td>
+      </tr>`).join('')
+    : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Нет реальных замеров энергопотребления за выбранный период.</td></tr>';
+
+  document.getElementById('enRecs').innerHTML = data.recommendations.map(r => `
+    <div style="padding:12px 14px;border-radius:10px;background:var(--surface-2);border-left:3px solid var(--success);font-size:13px;">
+      ${SmartHome.esc(r)}
+    </div>`).join('');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const savedHours = SmartHome.getPrefs().energyPeriodHours || 24;
+  document.getElementById('enHoursSel').value = String(savedHours);
+  loadEnergy();
+  SmartHome.on('deviceUpdated', () => loadEnergy());
+});
+</script>
+}

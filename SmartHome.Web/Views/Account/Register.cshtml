@@ -1,0 +1,47 @@
+@{
+    ViewData["Title"] = "Регистрация";
+}
+<div class="sh-auth-page">
+    <div class="sh-auth-card">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+            <div class="sh-brand-logo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><circle cx="12" cy="14" r="2.2"/></svg>
+            </div>
+            <div>
+                <h2 style="margin:0;font-size:20px;font-weight:800;">Создание аккаунта</h2>
+                <div style="font-size:12px;color:var(--text-muted);">Регистрация нового пользователя SmartHome Hub</div>
+            </div>
+        </div>
+
+        @if (ViewBag.Error != null)
+        {
+            <div class="sh-pill sh-pill-danger w-100 mb-3" style="border-radius:10px;padding:10px 12px;justify-content:flex-start;">
+                @ViewBag.Error
+            </div>
+        }
+
+        <form asp-action="Register" method="post">
+            <div class="mb-3">
+                <label class="sh-label">ФИО</label>
+                <input name="fullName" class="sh-input" value="@ViewBag.FullNameValue" required placeholder="Иванов Иван Иванович" />
+            </div>
+            <div class="mb-3">
+                <label class="sh-label">Логин (минимум 3 символа)</label>
+                <input name="login" class="sh-input" value="@ViewBag.LoginValue" required minlength="3" placeholder="user1" />
+            </div>
+            <div class="mb-3">
+                <label class="sh-label">Электронная почта</label>
+                <input name="email" type="email" class="sh-input" value="@ViewBag.EmailValue" placeholder="user@example.com" />
+            </div>
+            <div class="mb-3">
+                <label class="sh-label">Пароль (минимум 6 символов)</label>
+                <input name="password" type="password" class="sh-input" required minlength="6" placeholder="••••••••" />
+            </div>
+            <button type="submit" class="sh-btn sh-btn-primary w-100" style="padding:10px;">Зарегистрироваться</button>
+        </form>
+
+        <div style="text-align:center;margin-top:14px;font-size:13px;color:var(--text-muted);">
+            Уже есть аккаунт? <a asp-action="Login">Войти</a>
+        </div>
+    </div>
+</div>

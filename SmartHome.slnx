@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="SmartHome.Application/SmartHome.Application.csproj" />
+  <Project Path="SmartHome.DAL/SmartHome.DAL.csproj" />
+  <Project Path="SmartHome.DeviceGateway/SmartHome.DeviceGateway.csproj" />
+  <Project Path="SmartHome.Domain/SmartHome.Domain.csproj" />
+  <Project Path="SmartHome.Tests/SmartHome.Tests.csproj" />
+  <Project Path="SmartHome.Web/SmartHome.Web.csproj" />
+</Solution>

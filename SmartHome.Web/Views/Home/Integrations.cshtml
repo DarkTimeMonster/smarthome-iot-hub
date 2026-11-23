@@ -1,0 +1,278 @@
+@{
+    ViewData["Title"] = "Интеграции, сеть и оптимизация хранения";
+}
+
+<div class="sh-grid-2 mb-3">
+    <!-- Real LAN Device Discovery -->
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <div>
+                <h2 class="sh-card-title">🔎 Поиск реальных устройств в локальной сети (LAN)</h2>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                    Сканирует реальные узлы подсети по портам HTTP (80), MQTT (1883), ESPHome (6053), HA (8123) и Modbus (502).
+                </div>
+            </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+            <button class="sh-btn sh-btn-primary" id="lanScanBtn" onclick="scanLan()">📡 Найти устройства в моем Wi-Fi</button>
+            <details style="font-size:12px;color:var(--text-muted);">
+                <summary style="cursor:pointer;">Задать диапазон вручную</summary>
+                <div style="display:flex;gap:6px;margin-top:8px;">
+                    <input id="lanSubnet" class="sh-input" style="width:135px;" placeholder="Подсеть (авто)" />
+                    <input id="lanStart" type="number" min="1" max="254" class="sh-input" style="width:70px;" value="1" />
+                    <input id="lanEnd" type="number" min="1" max="254" class="sh-input" style="width:70px;" value="64" />
+                </div>
+            </details>
+        </div>
+        <div id="lanResults" style="display:flex;flex-direction:column;gap:8px;max-height:290px;overflow-y:auto;">
+            <div style="color:var(--text-muted);font-size:12.5px;">Нажмите «Сканировать», чтобы найти реальные Shelly, Tasmota, ESPHome, MQTT-брокеры и сетевые хосты в вашей сети.</div>
+        </div>
+    </div>
+
+    <!-- Real MQTT Broker Configuration -->
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">📡 MQTT-брокер (Mosquitto / Zigbee2MQTT / ESP32)</h2>
+            <span id="mqttBadge" class="sh-pill">Загрузка...</span>
+        </div>
+        <div class="mb-3" style="display:flex;align-items:center;justify-content:space-between;">
+            <label style="font-weight:600;cursor:pointer;">Включить MQTT-клиент (MQTTnet)</label>
+            <label class="sh-switch">
+                <input type="checkbox" id="mqttEnabled" />
+                <span class="sh-switch-slider"></span>
+            </label>
+        </div>
+        <div class="sh-grid-2 mb-2">
+            <div><label class="sh-label">Хост брокера</label><input id="mqttHost" class="sh-input" placeholder="localhost или 192.168.1.10" /></div>
+            <div><label class="sh-label">Порт</label><input id="mqttPort" type="number" class="sh-input" value="1883" /></div>
+        </div>
+        <div class="sh-grid-2 mb-2">
+            <div><label class="sh-label">Логин (если требуется)</label><input id="mqttUser" class="sh-input" /></div>
+            <div><label class="sh-label">Пароль</label><input id="mqttPass" type="password" class="sh-input" placeholder="Оставьте пустым, чтобы не менять" /></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;">
+            <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;"><input type="checkbox" id="mqttTls" /> Использовать TLS (порт 8883)</label>
+            <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="saveHubSettings()">Сохранить и подключить</button>
+        </div>
+        <div id="mqttErrBox" style="margin-top:10px;font-size:12px;color:var(--danger);display:none;"></div>
+    </div>
+</div>
+
+<!-- Rooms / Areas Management -->
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <h2 class="sh-card-title">🏠 Помещения и зоны дома (Areas)</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="newRoomName" class="sh-input" style="width:190px;" placeholder="Название комнаты..." />
+            <input id="newRoomFloor" type="number" class="sh-input" style="width:85px;" value="1" title="Этаж" />
+            <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="addRoom()">+ Добавить зону</button>
+        </div>
+    </div>
+    <div id="roomsChips" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+</div>
+
+<!-- Storage Optimization: PostgreSQL vs Cookies (Home Assistant Recorder style) -->
+<div class="sh-grid-2">
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <div>
+                <h2 class="sh-card-title">🗄️ PostgreSQL: объем таблиц и политика очистки (TTL)</h2>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                    Автоматическая дедупликация показаний и ежедневная очистка устаревших записей (как Home Assistant Recorder).
+                </div>
+            </div>
+            <button class="sh-btn sh-btn-sm sh-btn-danger" onclick="purgeDb()">Очистить устаревшее</button>
+        </div>
+
+        <div class="sh-grid-3 mb-3">
+            <div><label class="sh-label">Показания (дн.)</label><input id="retReadings" type="number" min="1" max="365" class="sh-input" value="10" /></div>
+            <div><label class="sh-label">Энергия (дн.)</label><input id="retEnergy" type="number" min="1" max="365" class="sh-input" value="30" /></div>
+            <div><label class="sh-label">События (дн.)</label><input id="retEvents" type="number" min="1" max="365" class="sh-input" value="30" /></div>
+        </div>
+        <button class="sh-btn sh-btn-sm sh-btn-primary mb-3" onclick="saveHubSettings()">Сохранить сроки хранения (TTL)</button>
+
+        <div class="sh-table-wrap">
+            <table class="sh-table">
+                <thead><tr><th>Таблица PostgreSQL</th><th>Назначение</th><th>Строк</th><th>Размер</th></tr></thead>
+                <tbody id="storageTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="sh-card">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">🍪 Вынесено в HTTP Cookies / браузер (не захламляет БД)</h2>
+        </div>
+        <p style="font-size:12.5px;color:var(--text-muted);margin-top:0;">
+            В отличие от наивных систем, которые пишут каждый клик и настройки интерфейса в БД, легкие пользовательские настройки хранятся в cookie <code>sh_prefs</code> (читается сервером сразу при рендеринге страницы):
+        </p>
+        <div id="cookieItemsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;"></div>
+
+        <div style="padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);font-size:12px;">
+            <div style="font-weight:700;margin-bottom:6px;">Текущее содержимое вашей cookie <code>sh_prefs</code>:</div>
+            <pre id="cookieRawPreview" style="margin:0;white-space:pre-wrap;color:var(--accent);font-family:Consolas,monospace;font-size:11.5px;"></pre>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+async function loadIntegrations() {
+  const [settings, rooms, storage] = await Promise.all([
+    SmartHome.api('/api/hub/settings'),
+    SmartHome.api('/api/rooms'),
+    SmartHome.api('/api/hub/storage')
+  ]);
+
+  document.getElementById('mqttEnabled').checked = !!settings.mqttEnabled;
+  document.getElementById('mqttHost').value = settings.mqttHost || 'localhost';
+  document.getElementById('mqttPort').value = settings.mqttPort || 1883;
+  document.getElementById('mqttUser').value = settings.mqttUsername || '';
+  document.getElementById('mqttTls').checked = !!settings.mqttUseTls;
+  document.getElementById('retReadings').value = settings.readingsRetentionDays || 10;
+  document.getElementById('retEnergy').value = settings.energyRetentionDays || 30;
+  document.getElementById('retEvents').value = settings.eventsRetentionDays || 30;
+
+  renderMqttStatus(settings.mqttStatus);
+  renderRooms(rooms);
+
+  document.getElementById('storageTableBody').innerHTML = storage.tables.map(t => `
+    <tr>
+      <td><code>${SmartHome.esc(t.tableName)}</code></td>
+      <td style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(t.purpose)}</td>
+      <td><strong>${t.rowCount}</strong></td>
+      <td style="white-space:nowrap;">${SmartHome.fmtBytes(t.sizeBytes)}</td>
+    </tr>`).join('') + `
+    <tr style="background:var(--surface-2);">
+      <td colspan="2"><strong>Итого в PostgreSQL</strong></td>
+      <td><strong>${storage.totalRows}</strong></td>
+      <td><strong>${SmartHome.fmtBytes(storage.totalBytes)}</strong></td>
+    </tr>`;
+
+  document.getElementById('cookieItemsList').innerHTML = (storage.cookieStoredItems || []).map(item => `
+    <div style="padding:8px 11px;border-radius:9px;background:var(--surface-2);border-left:3px solid var(--success);font-size:12.5px;">
+      ✓ ${SmartHome.esc(item)}
+    </div>`).join('');
+
+  document.getElementById('cookieRawPreview').textContent = JSON.stringify(SmartHome.getPrefs(), null, 2);
+}
+
+function renderMqttStatus(st) {
+  const badge = document.getElementById('mqttBadge');
+  const errBox = document.getElementById('mqttErrBox');
+  if (!st.enabled) {
+    badge.className = 'sh-pill';
+    badge.textContent = 'Отключен';
+  } else if (st.connected) {
+    badge.className = 'sh-pill sh-pill-success';
+    badge.textContent = `Подключен (${st.subscribedTopicsCount} топиков)`;
+  } else {
+    badge.className = 'sh-pill sh-pill-danger';
+    badge.textContent = 'Ошибка подключения';
+  }
+  if (st.lastError) {
+    errBox.style.display = 'block';
+    errBox.textContent = st.lastError;
+  } else {
+    errBox.style.display = 'none';
+  }
+}
+
+function renderRooms(rooms) {
+  document.getElementById('roomsChips').innerHTML = rooms.map(r => `
+    <div class="sh-pill" style="padding:7px 12px;gap:10px;">
+      <span><strong>${SmartHome.esc(r.name)}</strong> (${r.floor} эт.)</span>
+      <button style="border:none;background:none;color:var(--danger);cursor:pointer;font-weight:700;padding:0;" title="Удалить зону" onclick="deleteRoom(${r.id}, '${SmartHome.esc(r.name)}')">✕</button>
+    </div>`).join('');
+}
+
+async function addRoom() {
+  const name = document.getElementById('newRoomName').value.trim();
+  const floor = Number(document.getElementById('newRoomFloor').value) || 1;
+  if (!name) return;
+  try {
+    await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor } });
+    document.getElementById('newRoomName').value = '';
+    SmartHome.toast('Помещение добавлено', name, 'success');
+    loadIntegrations();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function deleteRoom(id, name) {
+  if (!confirm(`Удалить помещение «${name}»?`)) return;
+  try {
+    await SmartHome.api(`/api/rooms/${id}`, { method: 'DELETE' });
+    SmartHome.toast('Помещение удалено', name, 'warning');
+    loadIntegrations();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
+async function saveHubSettings() {
+  const dto = {
+    mqttEnabled: document.getElementById('mqttEnabled').checked,
+    mqttHost: document.getElementById('mqttHost').value.trim(),
+    mqttPort: Number(document.getElementById('mqttPort').value) || 1883,
+    mqttUsername: document.getElementById('mqttUser').value.trim() || null,
+    mqttPassword: document.getElementById('mqttPass').value || null,
+    mqttUseTls: document.getElementById('mqttTls').checked,
+    readingsRetentionDays: Number(document.getElementById('retReadings').value) || 10,
+    energyRetentionDays: Number(document.getElementById('retEnergy').value) || 30,
+    eventsRetentionDays: Number(document.getElementById('retEvents').value) || 30
+  };
+  try {
+    const res = await SmartHome.api('/api/hub/settings', { method: 'PUT', body: dto });
+    renderMqttStatus(res.mqttStatus);
+    SmartHome.refreshMqttPill();
+    SmartHome.toast('Настройки хаба сохранены', res.mqttStatus.connected ? 'MQTT подключен' : 'Параметры обновлены', 'success');
+  } catch (e) { SmartHome.toast('Ошибка сохранения', e.message, 'danger'); }
+}
+
+async function purgeDb() {
+  try {
+    const res = await SmartHome.api('/api/hub/storage/purge', { method: 'POST' });
+    SmartHome.toast('Очистка БД выполнена', `Удалено: показаний ${res.deletedReadings}, энергии ${res.deletedEnergyMetrics}, событий ${res.deletedEvents}`, 'success');
+    loadIntegrations();
+  } catch (e) { SmartHome.toast('Ошибка очистки', e.message, 'danger'); }
+}
+
+async function scanLan() {
+  const btn = document.getElementById('lanScanBtn');
+  const box = document.getElementById('lanResults');
+  btn.disabled = true;
+  btn.textContent = 'Сканирую...';
+  box.innerHTML = '<div style="color:var(--accent);font-size:12.5px;">Выполняется реальное TCP/HTTP сканирование подсети...</div>';
+  try {
+    const sub = document.getElementById('lanSubnet').value.trim();
+    const start = Number(document.getElementById('lanStart').value) || 1;
+    const end = Number(document.getElementById('lanEnd').value) || 64;
+    const qs = new URLSearchParams({ start, end });
+    if (sub) qs.set('subnet', sub);
+    const hosts = await SmartHome.api('/api/devices/discover?' + qs.toString());
+    if (!hosts.length) {
+      box.innerHTML = '<div style="color:var(--text-muted);font-size:12.5px;">Устройств с открытыми IoT-портами в выбранном диапазоне не обнаружено.</div>';
+    } else {
+      box.innerHTML = hosts.map(h => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">
+          <div>
+            <div style="font-weight:700;font-size:13px;">${SmartHome.esc(h.ipAddress)} <span style="font-weight:400;color:var(--text-muted);">(${SmartHome.esc(h.hostName)})</span></div>
+            <div style="font-size:11.5px;color:var(--text-muted);">${SmartHome.esc(h.detectedHint)} • порты: ${h.openPorts.join(', ')} • ${h.latencyMs} мс</div>
+          </div>
+          <a href="/Home/Devices?addProto=${encodeURIComponent(h.suggestedProtocol)}&addAddr=${encodeURIComponent(h.suggestedEndpoint)}&addName=${encodeURIComponent(h.detectedHint)}&addCat=${encodeURIComponent(h.suggestedCategory || 'Appliance')}" class="sh-btn sh-btn-sm sh-btn-primary">+ Подключить</a>
+        </div>`).join('');
+    }
+  } catch (e) {
+    box.innerHTML = `<div style="color:var(--danger);font-size:12.5px;">${SmartHome.esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Сканировать';
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadIntegrations();
+  SmartHome.on('themeChanged', () => {
+    document.getElementById('cookieRawPreview').textContent = JSON.stringify(SmartHome.getPrefs(), null, 2);
+  });
+});
+</script>
+}
