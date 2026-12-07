@@ -133,9 +133,11 @@ public record EnergySummaryDto(
     List<EnergyByEntityDto> ByDevice,
     List<EnergyByEntityDto> ByRoom,
     List<EnergyTimePointDto> HourlyDynamics,
-    List<string> Recommendations);
+    List<string> Recommendations,
+    decimal TariffPerKwh = 1.40m,
+    string CurrencyLabel = "руб. ПМР");
 
-public record EnergyByEntityDto(long Id, string Name, decimal PowerWatts, decimal TotalKwh, decimal SharePercent);
+public record EnergyByEntityDto(long Id, string Name, decimal PowerWatts, decimal TotalKwh, decimal SharePercent, decimal? VoltageV = null, decimal? CurrentMa = null, decimal? TotalAllTimeKwh = null);
 public record EnergyTimePointDto(string Label, decimal TotalWatts, decimal TotalKwh);
 
 public record DashboardSummaryDto(

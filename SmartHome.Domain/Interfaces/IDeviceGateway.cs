@@ -9,7 +9,9 @@ public record DeviceCommandResult(
     int LatencyMs = 0,
     decimal? MeasuredPowerWatts = null,
     string? RawResponse = null,
-    bool? ActualIsOn = null);
+    bool? ActualIsOn = null,
+    decimal? MeasuredVoltageV = null,
+    decimal? MeasuredCurrentMa = null);
 
 public record DeviceConnectionProbe(
     string Protocol,
@@ -61,6 +63,7 @@ public interface ITuyaCloudClient
     Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> DiscoverDevicesAsync(TuyaCloudConfig config, CancellationToken ct = default);
     Task<DeviceCommandResult> SendCommandAsync(string tuyaDeviceId, string switchCode, string command, IDictionary<string, object?>? parameters = null, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
     Task<DeviceCommandResult> GetDeviceStatusAsync(string tuyaDeviceId, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
+    Task<(decimal? TodayKwh, decimal? TotalKwh)> GetDeviceEnergyStatsAsync(string tuyaDeviceId, int tzOffsetMinutes, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
 }
 
 public interface IDeviceGateway

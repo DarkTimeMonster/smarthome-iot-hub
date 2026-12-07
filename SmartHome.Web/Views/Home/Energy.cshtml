@@ -5,7 +5,18 @@
 <div class="sh-kpi-grid">
     <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--warning-soft);color:var(--warning);">⚡</div><div><div class="sh-kpi-label">Текущая нагрузка</div><div class="sh-kpi-value" id="enWatts">— Вт</div><div class="sh-kpi-sub">Сумма активных приборов</div></div></div>
     <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--accent-soft);color:var(--accent);">🔋</div><div><div class="sh-kpi-label">Расход за период</div><div class="sh-kpi-value" id="enKwh">— кВт·ч</div><div class="sh-kpi-sub" id="enPeriodSub">За последние 24 часа</div></div></div>
-    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--success-soft);color:var(--success);">₽</div><div><div class="sh-kpi-label">Оценка затрат (5,40 ₽/кВт·ч)</div><div class="sh-kpi-value" id="enCost">— ₽</div><div class="sh-kpi-sub">Прогноз за 30 дн.: <span id="enMonthCost">—</span> ₽</div></div></div>
+    <div class="sh-kpi">
+        <div class="sh-kpi-icon" style="background:var(--success-soft);color:var(--success);">₽</div>
+        <div style="flex:1;min-width:0;">
+            <div class="sh-kpi-label" id="enTariffLbl">Оценка затрат (1,40 руб. ПМР/кВт·ч)</div>
+            <div class="sh-kpi-value" id="enCost">— руб. ПМР</div>
+            <div class="sh-kpi-sub">Прогноз за 30 дн.: <span id="enMonthCost">—</span> <span id="enCurSub">руб. ПМР</span></div>
+            <div style="display:flex;gap:5px;align-items:center;margin-top:6px;">
+                <input id="enTariffInp" type="number" step="0.01" min="0.01" class="sh-input" style="width:82px;padding:3px 7px;min-height:28px;font-size:12px;" value="1.40" title="Тариф (руб. ПМР за кВт·ч)" />
+                <button type="button" class="sh-btn sh-btn-sm" style="padding:3px 9px;min-height:28px;font-size:11.5px;" onclick="saveTariff()">Тариф ОК</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div class="sh-grid-2 mb-3">
@@ -61,11 +72,17 @@ async function loadEnergy(syncLive = false) {
   const hours = Number(document.getElementById('enHoursSel').value);
   const data = await SmartHome.api(`/api/energy?hours=${hours}${syncLive ? '&sync=true' : ''}`);
 
+  const cur = data.currencyLabel || 'руб. ПМР';
+  const tariff = data.tariffPerKwh ?? 1.40;
   document.getElementById('enWatts').textContent = `${data.currentTotalWatts} Вт`;
   document.getElementById('enKwh').textContent = `${data.totalKwh24h} кВт·ч`;
   document.getElementById('enPeriodSub').textContent = `За последние ${hours} ч`;
-  document.getElementById('enCost').textContent = `${data.estimatedDailyCostRub} ₽`;
-  document.getElementById('enMonthCost').textContent = (data.estimatedDailyCostRub * (24 / hours) * 30).toFixed(0);
+  document.getElementById('enTariffLbl').textContent = `Оценка затрат (${tariff} ${cur}/кВт·ч)`;
+  document.getElementById('enCost').textContent = `${data.estimatedDailyCostRub} ${cur}`;
+  document.getElementById('enMonthCost').textContent = (data.estimatedDailyCostRub * (24 / hours) * 30).toFixed(2);
+  document.getElementById('enCurSub').textContent = cur;
+  const tInp = document.getElementById('enTariffInp');
+  if (tInp && document.activeElement !== tInp) tInp.value = tariff;
 
   const ctx1 = document.getElementById('enHourlyChart');
   if (hourlyChart) hourlyChart.destroy();
@@ -113,9 +130,18 @@ async function loadEnergy(syncLive = false) {
   });
 
   document.getElementById('enDeviceTable').innerHTML = data.byDevice.length
-    ? data.byDevice.map(d => `
+    ? data.byDevice.map(d => {
+      const elecMeta = [
+        d.voltageV != null ? `${d.voltageV} В` : '',
+        d.currentMa != null ? `${d.currentMa} мА` : '',
+        d.totalAllTimeKwh != null ? `Всего: ${d.totalAllTimeKwh} кВт·ч` : ''
+      ].filter(Boolean).join(' • ');
+      return `
       <tr>
-        <td><strong>${SmartHome.esc(d.name)}</strong></td>
+        <td>
+          <strong>${SmartHome.esc(d.name)}</strong>
+          ${elecMeta ? `<div style="font-size:11px;color:var(--text-muted);">${SmartHome.esc(elecMeta)}</div>` : ''}
+        </td>
         <td>${d.powerWatts} Вт</td>
         <td>${d.totalKwh} кВт·ч</td>
         <td style="min-width:110px;">
@@ -124,7 +150,8 @@ async function loadEnergy(syncLive = false) {
             <div style="height:100%;width:${Math.min(100, d.sharePercent)}%;background:var(--accent);"></div>
           </div>
         </td>
-      </tr>`).join('')
+      </tr>`;
+    }).join('')
     : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Нет реальных замеров энергопотребления за выбранный период.</td></tr>';
 
   document.getElementById('enRecs').innerHTML = data.recommendations.map(r => `
@@ -133,11 +160,24 @@ async function loadEnergy(syncLive = false) {
     </div>`).join('');
 }
 
+async function saveTariff() {
+  const val = Number(document.getElementById('enTariffInp').value);
+  if (!val || val <= 0) return;
+  try {
+    await SmartHome.api('/api/hub/tariff', { method: 'POST', body: { tariff: val, currencyLabel: 'руб. ПМР' } });
+    SmartHome.toast('Тариф сохранён', `${val} руб. ПМР / кВт·ч`, 'success');
+    loadEnergy(false);
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const savedHours = SmartHome.getPrefs().energyPeriodHours || 24;
   document.getElementById('enHoursSel').value = String(savedHours);
   loadEnergy(true);
   SmartHome.on('deviceUpdated', () => loadEnergy(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') loadEnergy(true);
+  });
 });
 </script>
 }

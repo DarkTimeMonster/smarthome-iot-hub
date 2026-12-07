@@ -216,6 +216,14 @@ namespace SmartHome.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("CurrencyLabel")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<decimal>("ElectricityTariff")
+                        .HasColumnType("numeric");
+
                     b.Property<int>("EnergyRetentionDays")
                         .HasColumnType("integer");
 

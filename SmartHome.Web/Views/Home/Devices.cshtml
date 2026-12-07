@@ -447,8 +447,13 @@ async function loadDevices(syncLive = false) {
     const isLock = d.category === 'Lock';
     const isPingOnly = d.protocol === 'TcpPing';
     const isBle = d.protocol === 'Bluetooth';
-    let bleBattery = null;
-    try { const st = JSON.parse(d.settingsJson || '{}'); if (st.batteryLevel != null) bleBattery = st.batteryLevel; } catch { }
+    let bleBattery = null, liveVoltageV = null, liveCurrentMa = null;
+    try {
+      const st = JSON.parse(d.settingsJson || '{}');
+      if (st.batteryLevel != null) bleBattery = st.batteryLevel;
+      if (st.liveVoltageV != null) liveVoltageV = st.liveVoltageV;
+      if (st.liveCurrentMa != null) liveCurrentMa = st.liveCurrentMa;
+    } catch { }
     const stateLabel = !d.isOnline ? 'Не в сети' : (isBle ? (bleBattery != null ? `Bluetooth • 🔋 ${bleBattery}%` : 'Подключено') : (isPingOnly ? 'В сети (Дома)' : (isLock ? (d.isLocked ? 'Закрыт' : 'Открыт') : (isOn ? 'Включено' : 'Выключено'))));
     return `
     <div class="sh-card sh-card-hover ${isOn || isPingOnly || isBle ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}">
@@ -466,7 +471,9 @@ async function loadDevices(syncLive = false) {
 
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
         <span class="sh-pill ${!d.isOnline ? 'sh-pill-danger' : (isOn || isPingOnly || isBle ? 'sh-pill-success' : '')}">${stateLabel}</span>
-        ${d.currentPowerWatts > 0 ? `<span class="sh-pill">${d.currentPowerWatts} Вт</span>` : ''}
+        ${d.currentPowerWatts > 0 ? `<span class="sh-pill">⚡ ${d.currentPowerWatts} Вт</span>` : ''}
+        ${liveVoltageV != null && d.isOnline ? `<span class="sh-pill">${liveVoltageV} В</span>` : ''}
+        ${liveCurrentMa != null && isOn && liveCurrentMa > 0 ? `<span class="sh-pill">${liveCurrentMa} мА</span>` : ''}
         <span class="sh-pill">${humanConnectionLabel(d.protocol)}</span>
       </div>
 
@@ -1092,7 +1099,10 @@ async function deleteDevice(id, name) {
 
 document.addEventListener('DOMContentLoaded', () => {
   initDevicesPage();
-  SmartHome.on('deviceUpdated', () => loadDevices());
+  SmartHome.on('deviceUpdated', () => loadDevices(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') loadDevices(true);
+  });
 });
 </script>
 }

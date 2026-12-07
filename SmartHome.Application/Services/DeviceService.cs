@@ -12,6 +12,7 @@ public class DeviceService
 {
     private static readonly SemaphoreSlim TuyaSyncLock = new(1, 1);
     private static DateTimeOffset _lastTuyaSyncUtc = DateTimeOffset.MinValue;
+    private static DateTimeOffset _lastTuyaEnergyStatsUtc = DateTimeOffset.MinValue;
 
     private readonly SmartHomeDbContext _db;
     private readonly IDeviceGateway _gateway;
@@ -214,6 +215,15 @@ public class DeviceService
                 device.CurrentPowerWatts = 0m;
             else if (probe.MeasuredPowerWatts.HasValue)
                 device.CurrentPowerWatts = probe.MeasuredPowerWatts.Value;
+
+            if (probe.MeasuredVoltageV.HasValue || probe.MeasuredCurrentMa.HasValue)
+            {
+                device.SettingsJson = MergeLiveTelemetryIntoSettings(
+                    device.SettingsJson,
+                    probe.MeasuredVoltageV,
+                    device.Status == DeviceStatus.On ? probe.MeasuredCurrentMa : 0m,
+                    null, null);
+            }
         }
         else
         {
@@ -243,8 +253,9 @@ public class DeviceService
     }
 
     /// <summary>
-    /// Refreshes real ON/OFF state, online flag, and live power draw (W / kWh) for all Tuya / Smart Life devices
-    /// in a single cloud API call (throttled to 4s unless forced). Detects physical button presses!
+    /// Refreshes real ON/OFF state, online flag, voltage, current, and live power draw (W / kWh) for all Tuya / Smart Life
+    /// devices directly from Tuya's real-time Device Shadow (NOT stale cached user lists).
+    /// Concurrent page-load callers WAIT on the lock so every parallel endpoint sees the fresh DB state!
     /// </summary>
     public async Task<int> SyncTuyaDevicesLiveAsync(bool force = false, CancellationToken ct = default)
     {
@@ -252,15 +263,14 @@ public class DeviceService
         var cfg = _tuya.GetCurrentConfig();
         if (cfg == null) return 0;
 
-        if (!force && (DateTimeOffset.UtcNow - _lastTuyaSyncUtc).TotalSeconds < 4)
+        if (!force && (DateTimeOffset.UtcNow - _lastTuyaSyncUtc).TotalSeconds < 2)
             return 0;
 
-        if (!await TuyaSyncLock.WaitAsync(0, ct))
-            return 0;
-
+        // Wait (instead of skipping!) so concurrent /dashboard + /devices + /energy page requests all read updated rows
+        await TuyaSyncLock.WaitAsync(ct);
         try
         {
-            if (!force && (DateTimeOffset.UtcNow - _lastTuyaSyncUtc).TotalSeconds < 4)
+            if (!force && (DateTimeOffset.UtcNow - _lastTuyaSyncUtc).TotalSeconds < 2)
                 return 0;
 
             var tuyaDevices = await _db.Devices
@@ -274,28 +284,34 @@ public class DeviceService
                 return 0;
             }
 
-            var (ok, _, liveList) = await _tuya.DiscoverDevicesAsync(cfg, ct);
-            _lastTuyaSyncUtc = DateTimeOffset.UtcNow;
-            if (!ok || liveList.Count == 0) return 0;
-
-            var liveById = liveList.ToDictionary(x => x.DeviceId, StringComparer.OrdinalIgnoreCase);
+            var hubSettings = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+            var tzOffset = hubSettings?.TimeZoneOffsetMinutes ?? 120;
             var now = DateTimeOffset.UtcNow;
+            var shouldFetchEnergyStats = force || (now - _lastTuyaEnergyStatsUtc).TotalSeconds >= 60;
             int updatedCount = 0;
 
             foreach (var dev in tuyaDevices)
             {
-                if (!liveById.TryGetValue(dev.EndpointAddress, out var live)) continue;
+                var st = await _tuya.GetDeviceStatusAsync(dev.EndpointAddress, cfg, ct);
 
                 var prevOnline = dev.IsOnline;
                 var prevStatus = dev.Status;
                 var prevWatts = dev.CurrentPowerWatts;
 
-                var newOnline = live.IsOnline;
-                var newStatus = !newOnline ? DeviceStatus.Unavailable : (live.IsOn ? DeviceStatus.On : DeviceStatus.Off);
-                var newWatts = (newOnline && live.IsOn) ? Math.Max(0m, live.PowerWatts ?? 0m) : 0m;
+                var newOnline = st.Success && !st.DeviceOffline;
+                var newIsOn = st.ActualIsOn ?? (dev.Status == DeviceStatus.On);
+                var newStatus = !newOnline ? DeviceStatus.Unavailable : (newIsOn ? DeviceStatus.On : DeviceStatus.Off);
+                var newWatts = (newOnline && newIsOn) ? Math.Max(0m, st.MeasuredPowerWatts ?? dev.CurrentPowerWatts) : 0m;
+
+                decimal? todayKwh = null;
+                decimal? totalKwh = null;
+                if (newOnline && shouldFetchEnergyStats)
+                {
+                    (todayKwh, totalKwh) = await _tuya.GetDeviceEnergyStatsAsync(dev.EndpointAddress, tzOffset, cfg, ct);
+                }
 
                 // Accurate time-weighted kWh accumulation based on real elapsed time since last energy sample
-                if (newOnline && live.IsOn && newWatts > 0m)
+                if (newOnline && newIsOn && newWatts > 0m)
                 {
                     var lastMetric = await _db.EnergyMetrics
                         .AsNoTracking()
@@ -309,7 +325,7 @@ public class DeviceService
 
                     if (elapsedSec >= 15)
                     {
-                        var clampedHours = Math.Min(elapsedSec, 300) / 3600.0; // cap at 5 min per interval to prevent downtime spikes
+                        var clampedHours = Math.Min(elapsedSec, 300) / 3600.0;
                         var kwh = Math.Round(newWatts / 1000m * (decimal)clampedHours, 5);
                         _db.EnergyMetrics.Add(new EnergyMetric
                         {
@@ -326,8 +342,18 @@ public class DeviceService
                 dev.CurrentPowerWatts = newWatts;
                 if (newOnline) dev.LastSeenAt = now;
 
+                if (st.MeasuredVoltageV.HasValue || st.MeasuredCurrentMa.HasValue || todayKwh.HasValue || totalKwh.HasValue)
+                {
+                    dev.SettingsJson = MergeLiveTelemetryIntoSettings(
+                        dev.SettingsJson,
+                        st.MeasuredVoltageV,
+                        newIsOn ? st.MeasuredCurrentMa : 0m,
+                        todayKwh,
+                        totalKwh);
+                }
+
                 var stateChanged = prevOnline != newOnline || prevStatus != newStatus;
-                var powerChanged = Math.Abs(prevWatts - newWatts) >= 0.5m;
+                var powerChanged = Math.Abs(prevWatts - newWatts) >= 0.3m;
                 if (stateChanged || powerChanged)
                 {
                     updatedCount++;
@@ -336,13 +362,15 @@ public class DeviceService
                         var label = !newOnline ? "не в сети" : (newStatus == DeviceStatus.On ? "включено" : "выключено");
                         await _events.LogEventAsync(EventType.DeviceStateChanged, EventSeverity.Info,
                             $"«{dev.Name}»: {label} (синхронизация)",
-                            $"Реальное состояние устройства обновлено из Tuya Cloud. Мощность: {newWatts:0.0} Вт.",
+                            $"Реальное состояние обновлено из Tuya Cloud. Мощность: {newWatts:0.0} Вт.",
                             deviceId: dev.Id, ct: ct);
                     }
                     await BroadcastDeviceAsync(dev, ct);
                 }
             }
 
+            _lastTuyaSyncUtc = DateTimeOffset.UtcNow;
+            if (shouldFetchEnergyStats) _lastTuyaEnergyStatsUtc = _lastTuyaSyncUtc;
             await _db.SaveChangesAsync(ct);
             return updatedCount;
         }
@@ -354,6 +382,43 @@ public class DeviceService
         {
             TuyaSyncLock.Release();
         }
+    }
+
+    private static string MergeLiveTelemetryIntoSettings(
+        string? settingsJson,
+        decimal? voltageV,
+        decimal? currentMa,
+        decimal? todayKwh,
+        decimal? totalKwh)
+    {
+        var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(settingsJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(settingsJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in doc.RootElement.EnumerateObject())
+                    {
+                        dict[p.Name] = p.Value.ValueKind switch
+                        {
+                            JsonValueKind.String => p.Value.GetString(),
+                            JsonValueKind.Number => p.Value.TryGetDecimal(out var dec) ? dec : p.Value.GetDouble(),
+                            JsonValueKind.True => true,
+                            JsonValueKind.False => false,
+                            _ => p.Value.ToString()
+                        };
+                    }
+                }
+            }
+            catch { }
+        }
+        if (voltageV.HasValue) dict["liveVoltageV"] = voltageV.Value;
+        if (currentMa.HasValue) dict["liveCurrentMa"] = currentMa.Value;
+        if (todayKwh.HasValue) dict["tuyaTodayKwh"] = todayKwh.Value;
+        if (totalKwh.HasValue) dict["tuyaTotalKwh"] = totalKwh.Value;
+        return JsonSerializer.Serialize(dict);
     }
 
     public async Task<(bool Ok, string Message, Device? Device)> ExecuteCommandAsync(
@@ -383,8 +448,26 @@ public class DeviceService
             ["isLocked"] = cmd.IsLocked
         };
 
+        // For "toggle" on TuyaCloud, check real live physical state first so we send explicit turn_on / turn_off!
+        var effectiveCommand = cmd.Command;
+        if (cmd.Command.Equals("toggle", StringComparison.OrdinalIgnoreCase) &&
+            device.Protocol.Equals("TuyaCloud", StringComparison.OrdinalIgnoreCase) &&
+            _tuya != null)
+        {
+            var liveSt = await _tuya.GetDeviceStatusAsync(device.EndpointAddress, null, ct);
+            if (liveSt.Success && liveSt.ActualIsOn.HasValue)
+            {
+                device.Status = liveSt.ActualIsOn.Value ? DeviceStatus.On : DeviceStatus.Off;
+                effectiveCommand = liveSt.ActualIsOn.Value ? "turn_off" : "turn_on";
+            }
+            else
+            {
+                effectiveCommand = device.Status == DeviceStatus.On ? "turn_off" : "turn_on";
+            }
+        }
+
         // Send REAL network command through RealDeviceGateway!
-        var gwResult = await _gateway.SendCommandAsync(device, cmd.Command, parameters, ct);
+        var gwResult = await _gateway.SendCommandAsync(device, effectiveCommand, parameters, ct);
         if (!gwResult.Success)
         {
             device.IsOnline = false;
@@ -406,7 +489,7 @@ public class DeviceService
         device.LastSeenAt = DateTimeOffset.UtcNow;
 
         string actionDesc;
-        switch (cmd.Command.ToLowerInvariant())
+        switch (effectiveCommand.ToLowerInvariant())
         {
             case "turn_on":
                 device.Status = DeviceStatus.On;
@@ -495,6 +578,15 @@ public class DeviceService
         else
         {
             device.CurrentPowerWatts = 0m;
+        }
+
+        if (gwResult.MeasuredVoltageV.HasValue || gwResult.MeasuredCurrentMa.HasValue)
+        {
+            device.SettingsJson = MergeLiveTelemetryIntoSettings(
+                device.SettingsJson,
+                gwResult.MeasuredVoltageV,
+                device.Status == DeviceStatus.On ? gwResult.MeasuredCurrentMa : 0m,
+                null, null);
         }
 
         if (device.Status == DeviceStatus.On && device.CurrentPowerWatts > 0m)

@@ -235,14 +235,18 @@ public class TuyaCloudClient : ITuyaCloudClient
         }
 
         decimal? watts = null;
+        decimal? volts = null;
+        decimal? ampsMa = null;
         try
         {
             var st = await GetDeviceStatusAsync(tuyaDeviceId, cfg, ct);
             watts = st.MeasuredPowerWatts;
+            volts = st.MeasuredVoltageV;
+            ampsMa = st.MeasuredCurrentMa;
         }
         catch { }
 
-        return new DeviceCommandResult(true, $"Tuya Cloud выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: watts, ActualIsOn: true);
+        return new DeviceCommandResult(true, $"Tuya Cloud выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: watts, ActualIsOn: true, MeasuredVoltageV: volts, MeasuredCurrentMa: ampsMa);
     }
 
     public async Task<DeviceCommandResult> GetDeviceStatusAsync(
@@ -264,7 +268,7 @@ public class TuyaCloudClient : ITuyaCloudClient
         bool? onlineFlag = null;
         string tuyaCat = "cz";
 
-        // 1. Prefer GET /v1.0/devices/{id} which returns BOTH real `online` flag AND live `status` DPs
+        // 1. Device details (real online flag + baseline status DPs)
         var (detOk, detRoot, _) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v1.0/devices/{tuyaDeviceId}", null, ct);
         if (detOk && detRoot.TryGetProperty("result", out var detRes) && detRes.ValueKind == JsonValueKind.Object)
         {
@@ -282,16 +286,33 @@ public class TuyaCloudClient : ITuyaCloudClient
             }
         }
 
-        // 2. Fall back to /v1.0/devices/{id}/status if status DPs weren't returned above
-        if (statuses.Count == 0)
+        // 2. Always overlay freshest real-time shadow from Tuya IoT Core v2.0 shadow/properties (or v1.0 /status)
+        //    so external manual button presses & Smart Life toggles are detected immediately!
+        var shadowUpdated = false;
+        var (shOk, shRoot, _) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v2.0/cloud/thing/{tuyaDeviceId}/shadow/properties", null, ct);
+        if (shOk && shRoot.TryGetProperty("result", out var shRes) && shRes.ValueKind == JsonValueKind.Object &&
+            shRes.TryGetProperty("properties", out var propsArr) && propsArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in propsArr.EnumerateArray())
+            {
+                var code = GetStr(item, "code");
+                if (!string.IsNullOrWhiteSpace(code) && item.TryGetProperty("value", out var v))
+                {
+                    statuses[code] = v.Clone();
+                    shadowUpdated = true;
+                }
+            }
+        }
+
+        if (!shadowUpdated)
         {
             var (ok, root, err) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v1.0/devices/{tuyaDeviceId}/status", null, ct);
-            if (!ok)
+            if (!ok && statuses.Count == 0)
             {
                 sw.Stop();
                 return new DeviceCommandResult(false, $"Tuya статус: {err}", true, (int)sw.ElapsedMilliseconds);
             }
-            if (root.TryGetProperty("result", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            if (ok && root.TryGetProperty("result", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in arr.EnumerateArray())
                 {
@@ -304,18 +325,85 @@ public class TuyaCloudClient : ITuyaCloudClient
         sw.Stop();
 
         if (onlineFlag == false)
-            return new DeviceCommandResult(false, "Устройство Tuya не в сети (отключено от питания или Wi-Fi).", true, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false);
+            return new DeviceCommandResult(false, "Устройство Tuya не в сети (отключено от питания или Wi-Fi).", true, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false, MeasuredVoltageV: 0m, MeasuredCurrentMa: 0m);
 
         var switchCode = PickSwitchCode(statuses, tuyaCat);
         bool? actualIsOn = null;
         if (statuses.TryGetValue(switchCode, out var swEl) && (swEl.ValueKind == JsonValueKind.True || swEl.ValueKind == JsonValueKind.False))
             actualIsOn = swEl.GetBoolean();
 
-        var powerWatts = ExtractPowerWatts(statuses, actualIsOn ?? true);
+        var isOnEff = actualIsOn ?? true;
+        var powerWatts = ExtractPowerWatts(statuses, isOnEff);
+        decimal? voltageV = null;
+        decimal? currentMa = null;
+        if (statuses.TryGetValue("cur_voltage", out var vEl) && vEl.ValueKind == JsonValueKind.Number)
+            voltageV = Math.Round(vEl.GetDecimal() / 10m, 1);
+        if (statuses.TryGetValue("cur_current", out var cEl) && cEl.ValueKind == JsonValueKind.Number)
+            currentMa = isOnEff ? Math.Max(0m, Math.Round(cEl.GetDecimal(), 0)) : 0m;
+
         var stateRu = actualIsOn.HasValue ? (actualIsOn.Value ? "Включено" : "Выключено") : "Онлайн";
         var powerRu = powerWatts.HasValue ? $", {powerWatts.Value:0.0} Вт" : "";
+        var voltRu = voltageV.HasValue ? $", {voltageV.Value:0.0} В" : "";
 
-        return new DeviceCommandResult(true, $"Tuya Cloud: {stateRu}{powerRu} ({sw.ElapsedMilliseconds} мс).", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: powerWatts, ActualIsOn: actualIsOn);
+        return new DeviceCommandResult(true, $"Tuya Cloud: {stateRu}{powerRu}{voltRu} ({sw.ElapsedMilliseconds} мс).", false, (int)sw.ElapsedMilliseconds,
+            MeasuredPowerWatts: powerWatts, ActualIsOn: actualIsOn, MeasuredVoltageV: voltageV, MeasuredCurrentMa: currentMa);
+    }
+
+    public async Task<(decimal? TodayKwh, decimal? TotalKwh)> GetDeviceEnergyStatsAsync(
+        string tuyaDeviceId,
+        int tzOffsetMinutes,
+        TuyaCloudConfig? overrideConfig = null,
+        CancellationToken ct = default)
+    {
+        var cfg = overrideConfig ?? _config;
+        if (cfg == null || string.IsNullOrWhiteSpace(cfg.ClientId)) return (null, null);
+
+        var (tokOk, token, _, _) = await AcquireTokenAsync(cfg, ct);
+        if (!tokOk || string.IsNullOrWhiteSpace(token)) return (null, null);
+
+        var baseUrl = GetBaseUrl(cfg.Region);
+        var localToday = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(tzOffsetMinutes)).ToString("yyyyMMdd");
+        decimal? todayKwh = null;
+        decimal? totalKwh = null;
+
+        try
+        {
+            var (dayOk, dayRoot, _) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl,
+                $"/v1.0/devices/{tuyaDeviceId}/statistics/days?code=add_ele&start_day={localToday}&end_day={localToday}&stat_type=sum", null, ct);
+            if (dayOk && dayRoot.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.Object &&
+                res.TryGetProperty("days", out var daysObj) && daysObj.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in daysObj.EnumerateObject())
+                {
+                    if (TryParseDecimal(prop.Value, out var val))
+                        todayKwh = Math.Round(val, 3);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (totOk, totRoot, _) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl,
+                $"/v1.0/devices/{tuyaDeviceId}/statistics/total?code=add_ele&stat_type=sum", null, ct);
+            if (totOk && totRoot.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.Object &&
+                res.TryGetProperty("total", out var totEl) && TryParseDecimal(totEl, out var val))
+            {
+                totalKwh = Math.Round(val, 3);
+            }
+        }
+        catch { }
+
+        return (todayKwh, totalKwh);
+    }
+
+    private static bool TryParseDecimal(JsonElement el, out decimal value)
+    {
+        value = 0m;
+        if (el.ValueKind == JsonValueKind.Number) { value = el.GetDecimal(); return true; }
+        if (el.ValueKind == JsonValueKind.String)
+            return decimal.TryParse(el.GetString()?.Replace(',', '.'), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out value);
+        return false;
     }
 
     private async Task<(bool Ok, string? Token, string? Uid, string? Error)> AcquireTokenAsync(TuyaCloudConfig cfg, CancellationToken ct)

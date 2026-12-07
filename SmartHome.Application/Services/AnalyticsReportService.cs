@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using SmartHome.Application.DTOs;
@@ -53,6 +54,8 @@ public class AnalyticsReportService
         var since = DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, 168));
         var settings = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         var tzOffset = TimeSpan.FromMinutes(settings?.TimeZoneOffsetMinutes ?? 120);
+        var tariff = settings is { ElectricityTariff: > 0m } ? settings.ElectricityTariff : 1.40m;
+        var currency = !string.IsNullOrWhiteSpace(settings?.CurrencyLabel) ? settings!.CurrencyLabel : "руб. ПМР";
 
         var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().ToListAsync(ct);
         var metrics = await _db.EnergyMetrics
@@ -62,24 +65,38 @@ public class AnalyticsReportService
             .ToListAsync(ct);
 
         var currentTotalWatts = Math.Round(devices.Where(d => d.IsOnline && d.Status == DeviceStatus.On).Sum(d => d.CurrentPowerWatts), 1);
-        var totalKwh = Math.Round(metrics.Sum(m => m.ConsumedKwh), 4);
-        const decimal tariffRubPerKwh = 5.40m;
-        var dailyCost = Math.Round(totalKwh * tariffRubPerKwh, 2);
 
         var metricsByDev = metrics
             .GroupBy(m => m.DeviceId)
             .ToDictionary(g => g.Key, g => Math.Round(g.Sum(x => x.ConsumedKwh), 4));
 
+        // Combine local DB samples with Tuya Cloud device telemetry (Voltage, Current, Today kWh, Total kWh)
+        var effectiveKwhByDev = new Dictionary<long, decimal>();
+        var liveTelemetryByDev = new Dictionary<long, (decimal? V, decimal? Ma, decimal? Today, decimal? Total)>();
+        foreach (var d in devices)
+        {
+            var tel = ParseDeviceTelemetry(d.SettingsJson);
+            liveTelemetryByDev[d.Id] = tel;
+            var dbKwh = metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m;
+            // For 24h view, prefer Tuya Cloud's real Today kWh if higher than partial local samples
+            var effKwh = (hours <= 24 && tel.Today.HasValue && tel.Today.Value > dbKwh) ? tel.Today.Value : dbKwh;
+            if (effKwh > 0m) effectiveKwhByDev[d.Id] = Math.Round(effKwh, 3);
+        }
+
+        var totalKwh = Math.Round(effectiveKwhByDev.Values.Sum(), 3);
+        var periodCost = Math.Round(totalKwh * tariff, 2);
+
         var byDevice = devices
-            .Where(d => metricsByDev.ContainsKey(d.Id) || d.CurrentPowerWatts > 0m)
+            .Where(d => effectiveKwhByDev.ContainsKey(d.Id) || d.CurrentPowerWatts > 0m || liveTelemetryByDev[d.Id].Total.HasValue)
             .Select(d =>
             {
-                var kwh = metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m;
+                var kwh = effectiveKwhByDev.TryGetValue(d.Id, out var k) ? k : 0m;
                 var liveWatts = (d.IsOnline && d.Status == DeviceStatus.On) ? d.CurrentPowerWatts : 0m;
+                var tel = liveTelemetryByDev[d.Id];
                 var share = totalKwh > 0
                     ? Math.Round(kwh / totalKwh * 100m, 1)
                     : (currentTotalWatts > 0 ? Math.Round(liveWatts / currentTotalWatts * 100m, 1) : 0m);
-                return new EnergyByEntityDto(d.Id, d.Name, Math.Round(liveWatts, 1), kwh, share);
+                return new EnergyByEntityDto(d.Id, d.Name, Math.Round(liveWatts, 1), kwh, share, tel.V, tel.Ma, tel.Total);
             })
             .OrderByDescending(x => x.TotalKwh)
             .ThenByDescending(x => x.PowerWatts)
@@ -89,7 +106,7 @@ public class AnalyticsReportService
             .GroupBy(d => new { d.RoomId, RoomName = d.Room?.Name ?? "Без комнаты" })
             .Select(g =>
             {
-                var kwh = Math.Round(g.Sum(d => metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m), 4);
+                var kwh = Math.Round(g.Sum(d => effectiveKwhByDev.TryGetValue(d.Id, out var k) ? k : 0m), 3);
                 var watts = Math.Round(g.Where(d => d.IsOnline && d.Status == DeviceStatus.On).Sum(d => d.CurrentPowerWatts), 1);
                 var share = totalKwh > 0
                     ? Math.Round(kwh / totalKwh * 100m, 1)
@@ -121,7 +138,22 @@ public class AnalyticsReportService
             .ToList();
 
         var recs = BuildRecommendations(devices, byDevice, currentTotalWatts);
-        return new EnergySummaryDto(currentTotalWatts, Math.Round(totalKwh, 3), dailyCost, byDevice, byRoom, hourly, recs);
+        return new EnergySummaryDto(currentTotalWatts, totalKwh, periodCost, byDevice, byRoom, hourly, recs, tariff, currency);
+    }
+
+    private static (decimal? V, decimal? Ma, decimal? Today, decimal? Total) ParseDeviceTelemetry(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson)) return (null, null, null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(settingsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return (null, null, null, null);
+            var r = doc.RootElement;
+            decimal? GetDec(string name) =>
+                r.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number ? el.GetDecimal() : null;
+            return (GetDec("liveVoltageV"), GetDec("liveCurrentMa"), GetDec("tuyaTodayKwh"), GetDec("tuyaTotalKwh"));
+        }
+        catch { return (null, null, null, null); }
     }
 
     private static List<string> BuildRecommendations(
@@ -219,7 +251,7 @@ public class AnalyticsReportService
             ("Активных сценариев автоматизации", scenarios.Count(s => s.IsEnabled)),
             ("Текущее энергопотребление (Вт)", energy.CurrentTotalWatts),
             ("Потребление за 24 ч (кВт·ч)", energy.TotalKwh24h),
-            ("Расчетная стоимость за 24 ч (руб.)", energy.EstimatedDailyCostRub)
+            ($"Расчетная стоимость за 24 ч ({energy.CurrencyLabel})", energy.EstimatedDailyCostRub)
         };
         wsSum.Cell(4, 1).Value = "Показатель";
         wsSum.Cell(4, 2).Value = "Значение";

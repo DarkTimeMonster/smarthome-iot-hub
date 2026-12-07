@@ -142,7 +142,7 @@ async function loadDashboard(syncLive = false) {
   document.getElementById('kpiOnline').textContent = `${summary.onlineDevices} / ${summary.totalDevices}`;
   document.getElementById('kpiActiveSub').textContent = `Комнат: ${rooms.length} • Активно: ${summary.activeDevices}`;
   document.getElementById('kpiWatts').textContent = `${summary.currentWatts} Вт`;
-  document.getElementById('kpiKwhSub').textContent = `${energy.totalKwh24h} кВт·ч (~${energy.estimatedDailyCostRub} ₽)`;
+  document.getElementById('kpiKwhSub').textContent = `${energy.totalKwh24h} кВт·ч (~${energy.estimatedDailyCostRub} ${energy.currencyLabel || 'руб. ПМР'})`;
   document.getElementById('kpiClimate').textContent = summary.avgTemperature != null ? `${summary.avgTemperature} °C` : 'Нет датчиков';
   document.getElementById('kpiHumSub').textContent = summary.avgHumidity != null ? `Средняя влажность: ${summary.avgHumidity}%` : 'Подключите датчик климата';
   document.getElementById('kpiScenarios').textContent = summary.activeScenarios;
@@ -275,6 +275,9 @@ document.addEventListener('DOMContentLoaded', () => {
   loadDashboard(true);
   ['deviceUpdated', 'sensorUpdated', 'securityUpdated', 'eventCreated'].forEach(ev =>
     SmartHome.on(ev, () => loadDashboard(false)));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') loadDashboard(true);
+  });
 });
 </script>
 }

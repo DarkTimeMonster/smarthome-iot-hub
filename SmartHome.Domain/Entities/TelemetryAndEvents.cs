@@ -69,5 +69,9 @@ public class HubSettings
 
     // User's local UTC offset in minutes (auto-synced from browser so Render UTC servers run schedules on user's local clock)
     public int TimeZoneOffsetMinutes { get; set; } = 120;
+
+    // Electricity tariff & currency for accurate local cost calculations (default: 1.40 руб. ПМР / kWh, editable in UI)
+    public decimal ElectricityTariff { get; set; } = 1.40m;
+    public string CurrencyLabel { get; set; } = "руб. ПМР";
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

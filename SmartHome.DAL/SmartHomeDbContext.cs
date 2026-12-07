@@ -170,6 +170,7 @@ public class SmartHomeDbContext : DbContext
             e.Property(x => x.TuyaClientId).HasMaxLength(120);
             e.Property(x => x.TuyaClientSecret).HasMaxLength(160);
             e.Property(x => x.TuyaUserUid).HasMaxLength(120);
+            e.Property(x => x.CurrencyLabel).HasMaxLength(24);
         });
     }
 }

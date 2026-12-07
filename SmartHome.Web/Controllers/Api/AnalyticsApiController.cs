@@ -199,6 +199,16 @@ public class AnalyticsApiController : ControllerBase
 
     public record TimezoneUpdateDto(int OffsetMinutes);
 
+    [HttpPost("hub/tariff")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> SetTariff([FromBody] TariffUpdateDto dto, CancellationToken ct)
+    {
+        var (tariff, currency) = await _hub.SetElectricityTariffAsync(dto.Tariff, dto.CurrencyLabel, ct);
+        return Ok(new { ok = true, tariff, currencyLabel = currency });
+    }
+
+    public record TariffUpdateDto(decimal Tariff, string? CurrencyLabel = "руб. ПМР");
+
     /// <summary>
     /// Returns the server's real local LAN IPv4 addresses so a user on a PC without Bluetooth
     /// can open the hub directly from their smartphone on the same Wi-Fi network.

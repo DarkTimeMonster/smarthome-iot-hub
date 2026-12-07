@@ -210,7 +210,7 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
         Assert.True(cmdJson.GetProperty("ok").GetBoolean());
         Assert.Equal(18.5m, cmdJson.GetProperty("device").GetProperty("currentPowerWatts").GetDecimal());
 
-        // Simulate user turning off the plug PHYSICALLY -> POST /api/devices/sync detects Off & 0 W!
+        // Simulate user turning off the plug PHYSICALLY -> POST /api/devices/sync reads live shadow and detects Off & 0 W!
         isolatedFactory.HttpHandler.Responder = req =>
         {
             var url = req.RequestUri!.AbsoluteUri;
@@ -219,10 +219,15 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
                 {
                     Content = new StringContent("{\"success\":true,\"result\":{\"access_token\":\"tok_e2e\",\"uid\":\"eu999\",\"expire_time\":7200}}", System.Text.Encoding.UTF8, "application/json")
                 };
-            if (url.Contains("/v1.0/users/eu999/devices"))
+            if (url.Contains("/v2.0/cloud/thing/bf_ty_01/shadow/properties"))
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("{\"success\":true,\"result\":[{\"id\":\"bf_ty_01\",\"name\":\"Розетка TY\",\"product_name\":\"TY Smart Plug\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":0}]}]}", System.Text.Encoding.UTF8, "application/json")
+                    Content = new StringContent("{\"success\":true,\"result\":{\"properties\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":0},{\"code\":\"cur_voltage\",\"value\":2156},{\"code\":\"cur_current\",\"value\":0}]}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/devices/bf_ty_01"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"id\":\"bf_ty_01\",\"online\":true,\"category\":\"cz\",\"status\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":0}]}}", System.Text.Encoding.UTF8, "application/json")
                 };
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         };
@@ -231,6 +236,49 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
         var devAfterSync = await admin.GetFromJsonAsync<JsonElement>($"/api/devices/{importedId}");
         Assert.Equal("Off", devAfterSync.GetProperty("status").GetString());
         Assert.Equal(0m, devAfterSync.GetProperty("currentPowerWatts").GetDecimal());
+
+        // Now simulate user turning the plug BACK ON manually/via Smart Life -> sync detects On, 14.7 W, 215.6 V, 178 mA!
+        isolatedFactory.HttpHandler.Responder = req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("/v1.0/token"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"access_token\":\"tok_e2e\",\"uid\":\"eu999\",\"expire_time\":7200}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v2.0/cloud/thing/bf_ty_01/shadow/properties"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"properties\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":147},{\"code\":\"cur_voltage\",\"value\":2156},{\"code\":\"cur_current\",\"value\":178}]}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/devices/bf_ty_01/statistics/days"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"days\":{\"20261207\":\"0.25\"}}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/devices/bf_ty_01/statistics/total"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"total\":\"11.92\"}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/devices/bf_ty_01"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"id\":\"bf_ty_01\",\"online\":true,\"category\":\"cz\",\"status\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":147}]}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsync("/api/devices/sync", null)).StatusCode);
+        var devBackOn = await admin.GetFromJsonAsync<JsonElement>($"/api/devices/{importedId}");
+        Assert.Equal("On", devBackOn.GetProperty("status").GetString());
+        Assert.Equal(14.7m, devBackOn.GetProperty("currentPowerWatts").GetDecimal());
+
+        // PMR Tariff setting & real Today kWh (0.25 kWh * 1.40 руб. ПМР = 0.35 руб. ПМР)
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/hub/tariff", new { tariff = 1.40m, currencyLabel = "руб. ПМР" })).StatusCode);
+        var enJson = await admin.GetFromJsonAsync<JsonElement>("/api/energy?hours=24");
+        Assert.Equal(0.25m, enJson.GetProperty("totalKwh24h").GetDecimal());
+        Assert.Equal(0.35m, enJson.GetProperty("estimatedDailyCostRub").GetDecimal());
+        Assert.Equal("руб. ПМР", enJson.GetProperty("currencyLabel").GetString());
 
         // Timezone sync + schedule scenario auto-normalization (9:5 -> 09:05 & TriggerType -> Schedule)
         var tzResp = await admin.PostAsJsonAsync("/api/hub/timezone", new { offsetMinutes = 120 });

@@ -353,4 +353,17 @@ public class StorageAndHubService
         }
         return clamped;
     }
+
+    public async Task<(decimal Tariff, string Currency)> SetElectricityTariffAsync(decimal tariff, string? currencyLabel, CancellationToken ct = default)
+    {
+        var clamped = Math.Clamp(Math.Round(tariff, 2), 0.01m, 1000m);
+        var cur = string.IsNullOrWhiteSpace(currencyLabel) ? "руб. ПМР" : currencyLabel.Trim();
+        if (cur.Length > 24) cur = cur[..24];
+        var s = await GetSettingsAsync(ct);
+        s.ElectricityTariff = clamped;
+        s.CurrencyLabel = cur;
+        s.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return (clamped, cur);
+    }
 }
