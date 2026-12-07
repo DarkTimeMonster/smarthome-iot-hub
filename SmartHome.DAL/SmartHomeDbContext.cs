@@ -166,6 +166,10 @@ public class SmartHomeDbContext : DbContext
             e.Property(x => x.MqttHost).HasMaxLength(150);
             e.Property(x => x.MqttUsername).HasMaxLength(100);
             e.Property(x => x.MqttPassword).HasMaxLength(200);
+            e.Property(x => x.TuyaRegion).HasMaxLength(24);
+            e.Property(x => x.TuyaClientId).HasMaxLength(120);
+            e.Property(x => x.TuyaClientSecret).HasMaxLength(160);
+            e.Property(x => x.TuyaUserUid).HasMaxLength(120);
         });
     }
 }

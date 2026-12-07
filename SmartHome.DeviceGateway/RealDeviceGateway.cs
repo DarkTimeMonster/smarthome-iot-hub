@@ -21,10 +21,12 @@ public class RealDeviceGateway : IDeviceGateway
 {
     private readonly HttpClient _http;
     private readonly IMqttHubManager _mqtt;
+    private readonly ITuyaCloudClient? _tuya;
 
-    public RealDeviceGateway(IMqttHubManager mqtt, HttpClient? httpClient = null)
+    public RealDeviceGateway(IMqttHubManager mqtt, HttpClient? httpClient = null, ITuyaCloudClient? tuya = null)
     {
         _mqtt = mqtt;
+        _tuya = tuya;
         _http = httpClient ?? new HttpClient
         {
             Timeout = TimeSpan.FromSeconds(5)
@@ -48,6 +50,7 @@ public class RealDeviceGateway : IDeviceGateway
         {
             return proto.ToLowerInvariant() switch
             {
+                "tuyacloud" or "tuya" => await SendTuyaCloudAsync(endpoint, command, parameters, cfg, ct),
                 "shelly" => await SendShellyAsync(endpoint, command, parameters, cfg, sw, ct),
                 "tasmota" => await SendTasmotaAsync(endpoint, command, parameters, cfg, sw, ct),
                 "esphome" => await SendEspHomeAsync(endpoint, command, parameters, cfg, sw, ct),
@@ -90,6 +93,14 @@ public class RealDeviceGateway : IDeviceGateway
         {
             switch (proto)
             {
+                case "tuyacloud":
+                case "tuya":
+                {
+                    if (_tuya == null)
+                        return new DeviceCommandResult(false, "Клиент Tuya Cloud не инициализирован.", true, 0);
+                    return await _tuya.GetDeviceStatusAsync(endpoint, BuildTuyaConfigOverride(cfg), ct);
+                }
+
                 case "bluetooth":
                 case "ble":
                     sw.Stop();
@@ -457,6 +468,25 @@ public class RealDeviceGateway : IDeviceGateway
     }
 
     // --- Driver implementations ---
+
+    private async Task<DeviceCommandResult> SendTuyaCloudAsync(
+        string tuyaDeviceId, string command, IDictionary<string, object?>? parameters,
+        Dictionary<string, string> cfg, CancellationToken ct)
+    {
+        if (_tuya == null)
+            return new DeviceCommandResult(false, "Модуль Tuya Cloud не подключен.", true, 0);
+
+        var switchCode = GetCfg(cfg, "switchCode") ?? "switch_1";
+        return await _tuya.SendCommandAsync(tuyaDeviceId, switchCode, command, parameters, BuildTuyaConfigOverride(cfg), ct);
+    }
+
+    private static TuyaCloudConfig? BuildTuyaConfigOverride(Dictionary<string, string> cfg)
+    {
+        var cid = GetCfg(cfg, "tuyaClientId");
+        var sec = GetCfg(cfg, "tuyaClientSecret");
+        if (string.IsNullOrWhiteSpace(cid) || string.IsNullOrWhiteSpace(sec)) return null;
+        return new TuyaCloudConfig(GetCfg(cfg, "tuyaRegion") ?? "eu", cid, sec, GetCfg(cfg, "tuyaUserUid"));
+    }
 
     private async Task<DeviceCommandResult> SendYeelightAsync(
         string endpoint, string command, IDictionary<string, object?>? parameters, Stopwatch sw, CancellationToken ct)

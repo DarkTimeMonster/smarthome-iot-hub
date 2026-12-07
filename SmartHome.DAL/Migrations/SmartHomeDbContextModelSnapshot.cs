@@ -247,6 +247,26 @@ namespace SmartHome.DAL.Migrations
                     b.Property<int>("ReadingsRetentionDays")
                         .HasColumnType("integer");
 
+                    b.Property<string>("TuyaClientId")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("TuyaClientSecret")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<bool>("TuyaEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TuyaRegion")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("TuyaUserUid")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 

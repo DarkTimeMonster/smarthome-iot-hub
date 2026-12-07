@@ -133,4 +133,78 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await familyClient.PostAsJsonAsync($"/api/devices/{devId}/command", new { command = "turn_on" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await familyClient.GetAsync("/api/hub/settings")).StatusCode);
     }
+
+    [Fact]
+    public async Task TuyaCloud_Discover_Import_And_ToggleCommand_EndToEnd()
+    {
+        using var isolatedFactory = new SmartHomeWebFactory();
+        isolatedFactory.HttpHandler.Responder = req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("/v1.0/token"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"access_token\":\"tok_e2e\",\"uid\":\"eu999\",\"expire_time\":7200}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/users/eu999/devices"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":[{\"id\":\"bf_ty_01\",\"name\":\"Розетка TY\",\"product_name\":\"TY Smart Plug\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":185}]}]}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/iot-03/devices/bf_ty_01/commands"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":true}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/devices/bf_ty_01/status"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":185}]}", System.Text.Encoding.UTF8, "application/json")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+
+        var admin = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/auth/login", new { login = "admin", password = "Admin123!" })).StatusCode);
+
+        var roomResp = await admin.PostAsJsonAsync("/api/rooms", new { name = "Спальня", floor = 1 });
+        var roomId = (await roomResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
+
+        var discResp = await admin.PostAsJsonAsync("/api/tuya/discover", new
+        {
+            region = "eu",
+            clientId = "cid_e2e",
+            clientSecret = "sec_e2e",
+            userUid = "eu999"
+        });
+        Assert.Equal(HttpStatusCode.OK, discResp.StatusCode);
+        var discJson = await discResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(discJson.GetProperty("ok").GetBoolean());
+        var devicesArr = discJson.GetProperty("devices");
+        Assert.Equal(1, devicesArr.GetArrayLength());
+
+        var settingsJson = await admin.GetFromJsonAsync<JsonElement>("/api/tuya/settings");
+        Assert.True(settingsJson.GetProperty("enabled").GetBoolean());
+        Assert.True(settingsJson.GetProperty("hasClientSecret").GetBoolean());
+
+        var importResp = await admin.PostAsJsonAsync("/api/tuya/import", new
+        {
+            roomId,
+            devices = devicesArr
+        });
+        Assert.Equal(HttpStatusCode.OK, importResp.StatusCode);
+        var importedId = (await importResp.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("devices")[0].GetProperty("id").GetInt64();
+
+        var cmdResp = await admin.PostAsJsonAsync($"/api/devices/{importedId}/command", new { command = "turn_on" });
+        Assert.Equal(HttpStatusCode.OK, cmdResp.StatusCode);
+        var cmdJson = await cmdResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(cmdJson.GetProperty("ok").GetBoolean());
+        Assert.Equal(18.5m, cmdJson.GetProperty("device").GetProperty("currentPowerWatts").GetDecimal());
+
+        // Non-admin cannot access Tuya Cloud credentials
+        var family = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
+        Assert.Equal(HttpStatusCode.OK, (await family.PostAsJsonAsync("/api/auth/login", new { login = "family", password = "Family123!" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await family.GetAsync("/api/tuya/settings")).StatusCode);
+    }
 }

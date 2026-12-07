@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SmartHome.Application.DTOs;
 using SmartHome.DAL;
@@ -8,23 +9,26 @@ using SmartHome.Domain.Interfaces;
 namespace SmartHome.Application.Services;
 
 /// <summary>
-/// Manages real MQTT broker integration settings, Home Assistant-style Recorder retention policies,
-/// and transparent PostgreSQL storage diagnostics (table sizes & pruning).
+/// Manages real MQTT broker & Tuya / Smart Life Cloud integration settings,
+/// Home Assistant-style Recorder retention policies, and transparent PostgreSQL storage diagnostics.
 /// </summary>
 public class StorageAndHubService
 {
     private readonly SmartHomeDbContext _db;
     private readonly IMqttHubManager _mqtt;
     private readonly EventAndNotificationService _events;
+    private readonly ITuyaCloudClient? _tuya;
 
     public StorageAndHubService(
         SmartHomeDbContext db,
         IMqttHubManager mqtt,
-        EventAndNotificationService events)
+        EventAndNotificationService events,
+        ITuyaCloudClient? tuya = null)
     {
         _db = db;
         _mqtt = mqtt;
         _events = events;
+        _tuya = tuya;
     }
 
     public async Task<HubSettings> GetSettingsAsync(CancellationToken ct = default)
@@ -145,5 +149,157 @@ public class StorageAndHubService
             c.Purpose,
             c.Count,
             sizes.TryGetValue(c.Table, out var sz) ? sz : c.Count * 128)).ToList();
+    }
+
+    // --- Real Tuya / Smart Life Cloud OpenAPI integration ---
+
+    public async Task<TuyaSettingsViewDto> GetTuyaSettingsAsync(CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        return new TuyaSettingsViewDto(
+            Enabled: s.TuyaEnabled,
+            Region: string.IsNullOrWhiteSpace(s.TuyaRegion) ? "eu" : s.TuyaRegion,
+            ClientId: s.TuyaClientId ?? string.Empty,
+            HasClientSecret: !string.IsNullOrWhiteSpace(s.TuyaClientSecret),
+            UserUid: s.TuyaUserUid);
+    }
+
+    public async Task ConfigureTuyaFromDbAsync(CancellationToken ct = default)
+    {
+        if (_tuya == null) return;
+        var s = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (s is { TuyaEnabled: true } &&
+            !string.IsNullOrWhiteSpace(s.TuyaClientId) &&
+            !string.IsNullOrWhiteSpace(s.TuyaClientSecret))
+        {
+            _tuya.Configure(new TuyaCloudConfig(
+                string.IsNullOrWhiteSpace(s.TuyaRegion) ? "eu" : s.TuyaRegion,
+                s.TuyaClientId,
+                s.TuyaClientSecret,
+                s.TuyaUserUid));
+        }
+    }
+
+    public async Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> SaveAndDiscoverTuyaAsync(
+        TuyaConnectRequestDto dto,
+        long? actorUserId,
+        CancellationToken ct = default)
+    {
+        if (_tuya == null)
+            return (false, "Клиент Tuya Cloud не зарегистрирован на сервере.", new());
+
+        var s = await GetSettingsAsync(ct);
+        var region = string.IsNullOrWhiteSpace(dto.Region) ? "eu" : dto.Region.Trim();
+        var clientId = (dto.ClientId ?? string.Empty).Trim();
+        var secret = !string.IsNullOrWhiteSpace(dto.ClientSecret)
+            ? dto.ClientSecret.Trim()
+            : (s.TuyaClientSecret ?? string.Empty).Trim();
+        var uid = string.IsNullOrWhiteSpace(dto.UserUid) ? null : dto.UserUid.Trim();
+
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret))
+            return (false, "Укажите Access ID (Client ID) и Access Secret из вашего проекта Tuya IoT Platform.", new());
+
+        var cfg = new TuyaCloudConfig(region, clientId, secret, uid);
+        var (ok, message, devices) = await _tuya.DiscoverDevicesAsync(cfg, ct);
+
+        s.TuyaRegion = region;
+        s.TuyaClientId = clientId;
+        s.TuyaClientSecret = secret;
+        s.TuyaUserUid = uid;
+        s.TuyaEnabled = ok || s.TuyaEnabled;
+        s.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        if (ok)
+        {
+            _tuya.Configure(cfg);
+            await _events.LogEventAsync(EventType.UserAction, EventSeverity.Info,
+                "Подключено облако Tuya / Smart Life",
+                $"Регион: {region}. Найдено устройств: {devices.Count}.",
+                userId: actorUserId, ct: ct);
+        }
+
+        return (ok, message, devices);
+    }
+
+    public async Task<(bool Ok, string Message, List<Device> Imported)> ImportTuyaDevicesAsync(
+        TuyaImportRequestDto dto,
+        long? actorUserId,
+        CancellationToken ct = default)
+    {
+        if (dto.Devices == null || dto.Devices.Count == 0)
+            return (false, "Выберите хотя бы одно устройство для добавления.", new());
+
+        var room = await _db.Rooms.FirstOrDefaultAsync(r => r.Id == dto.RoomId, ct);
+        if (room == null)
+            return (false, "Выбранная комната не найдена. Сначала создайте комнату.", new());
+
+        var imported = new List<Device>();
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var item in dto.Devices)
+        {
+            if (string.IsNullOrWhiteSpace(item.DeviceId)) continue;
+            var devId = item.DeviceId.Trim();
+            var cat = Enum.TryParse<DeviceCategory>(item.SuggestedCategory, true, out var parsedCat)
+                ? parsedCat
+                : DeviceCategory.Outlet;
+
+            var settingsJson = JsonSerializer.Serialize(new
+            {
+                switchCode = string.IsNullOrWhiteSpace(item.SwitchCode) ? "switch_1" : item.SwitchCode.Trim(),
+                tuyaCategory = item.TuyaCategory ?? "",
+                productName = item.ProductName ?? ""
+            });
+
+            var existing = await _db.Devices.FirstOrDefaultAsync(
+                d => d.Protocol == "TuyaCloud" && d.EndpointAddress == devId, ct);
+
+            if (existing != null)
+            {
+                existing.Name = string.IsNullOrWhiteSpace(item.Name) ? existing.Name : item.Name.Trim();
+                existing.RoomId = room.Id;
+                existing.Category = cat;
+                existing.IsOnline = item.IsOnline;
+                existing.Status = !item.IsOnline ? DeviceStatus.Unavailable : (item.IsOn ? DeviceStatus.On : DeviceStatus.Off);
+                existing.SupportsDimming = item.SupportsDimming;
+                existing.SupportsColor = item.SupportsColor;
+                if (item.PowerWatts.HasValue) existing.CurrentPowerWatts = item.PowerWatts.Value;
+                existing.SettingsJson = settingsJson;
+                existing.LastSeenAt = now;
+                imported.Add(existing);
+            }
+            else
+            {
+                var device = new Device
+                {
+                    Name = string.IsNullOrWhiteSpace(item.Name) ? $"Tuya {devId[..Math.Min(6, devId.Length)]}" : item.Name.Trim(),
+                    RoomId = room.Id,
+                    Category = cat,
+                    Protocol = "TuyaCloud",
+                    EndpointAddress = devId,
+                    SettingsJson = settingsJson,
+                    IsOnline = item.IsOnline,
+                    Status = !item.IsOnline ? DeviceStatus.Unavailable : (item.IsOn ? DeviceStatus.On : DeviceStatus.Off),
+                    SupportsDimming = item.SupportsDimming,
+                    SupportsColor = item.SupportsColor,
+                    CurrentPowerWatts = item.PowerWatts ?? 0m,
+                    RatedPowerWatts = item.PowerWatts ?? 0m,
+                    LastSeenAt = now,
+                    CreatedAt = now
+                };
+                _db.Devices.Add(device);
+                imported.Add(device);
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        await _events.LogEventAsync(EventType.UserAction, EventSeverity.Info,
+            $"Добавлены устройства Tuya / Smart Life ({imported.Count})",
+            $"Комната «{room.Name}»: {string.Join(", ", imported.Select(d => d.Name))}.",
+            userId: actorUserId, ct: ct);
+
+        return (true, $"Добавлено устройств: {imported.Count}. Теперь ими можно управлять прямо с сайта!", imported);
     }
 }

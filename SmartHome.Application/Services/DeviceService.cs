@@ -199,6 +199,7 @@ public class DeviceService
         {
             device.LastSeenAt = DateTimeOffset.UtcNow;
             if (device.Status == DeviceStatus.Unavailable) device.Status = DeviceStatus.Off;
+            if (probe.MeasuredPowerWatts.HasValue) device.CurrentPowerWatts = probe.MeasuredPowerWatts.Value;
         }
         else
         {

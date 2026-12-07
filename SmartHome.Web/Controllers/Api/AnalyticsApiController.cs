@@ -290,6 +290,35 @@ public class AnalyticsApiController : ControllerBase
         return Ok(res);
     }
 
+    // --- Real Tuya / Smart Life Cloud OpenAPI integration ---
+    [HttpGet("tuya/settings")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> GetTuyaSettings(CancellationToken ct) =>
+        Ok(await _hub.GetTuyaSettingsAsync(ct));
+
+    [HttpPost("tuya/discover")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> DiscoverTuyaDevices([FromBody] TuyaConnectRequestDto dto, CancellationToken ct)
+    {
+        var (ok, message, devices) = await _hub.SaveAndDiscoverTuyaAsync(dto, User.GetUserId(), ct);
+        return Ok(new { ok, message, devices });
+    }
+
+    [HttpPost("tuya/import")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> ImportTuyaDevices([FromBody] TuyaImportRequestDto dto, CancellationToken ct)
+    {
+        var (ok, message, imported) = await _hub.ImportTuyaDevicesAsync(dto, User.GetUserId(), ct);
+        if (!ok) return BadRequest(new { error = message });
+        return Ok(new
+        {
+            ok = true,
+            message,
+            importedCount = imported.Count,
+            devices = imported.Select(d => new { d.Id, d.Name, d.Protocol, d.EndpointAddress, d.RoomId, Status = d.Status.ToString(), d.IsOnline })
+        });
+    }
+
     // Export Excel (.xlsx) & CSV
     [HttpGet("reports/export/excel")]
     public async Task<IActionResult> ExportExcel(CancellationToken ct)

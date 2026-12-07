@@ -55,6 +55,7 @@ public class RealIoTHubBackgroundService : BackgroundService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<SmartHomeDbContext>();
             var hubSvc = scope.ServiceProvider.GetRequiredService<StorageAndHubService>();
+            await hubSvc.ConfigureTuyaFromDbAsync(stoppingToken);
             var settings = await hubSvc.GetSettingsAsync(stoppingToken);
             if (settings.MqttEnabled)
             {

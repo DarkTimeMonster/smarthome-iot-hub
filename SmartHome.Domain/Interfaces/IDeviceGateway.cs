@@ -34,6 +34,34 @@ public record MqttStatusDto(
     string? LastError,
     DateTimeOffset? LastMessageAt);
 
+public record TuyaCloudConfig(
+    string Region,
+    string ClientId,
+    string ClientSecret,
+    string? UserUid = null);
+
+public record TuyaCloudDeviceDto(
+    string DeviceId,
+    string Name,
+    string ProductName,
+    string TuyaCategory,
+    string SuggestedCategory,
+    bool IsOnline,
+    bool IsOn,
+    string SwitchCode,
+    decimal? PowerWatts,
+    bool SupportsDimming,
+    bool SupportsColor);
+
+public interface ITuyaCloudClient
+{
+    void Configure(TuyaCloudConfig? config);
+    TuyaCloudConfig? GetCurrentConfig();
+    Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> DiscoverDevicesAsync(TuyaCloudConfig config, CancellationToken ct = default);
+    Task<DeviceCommandResult> SendCommandAsync(string tuyaDeviceId, string switchCode, string command, IDictionary<string, object?>? parameters = null, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
+    Task<DeviceCommandResult> GetDeviceStatusAsync(string tuyaDeviceId, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
+}
+
 public interface IDeviceGateway
 {
     Task<DeviceCommandResult> SendCommandAsync(

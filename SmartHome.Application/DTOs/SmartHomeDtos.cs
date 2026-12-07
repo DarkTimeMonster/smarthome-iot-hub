@@ -1,4 +1,5 @@
 using SmartHome.Domain.Enums;
+using SmartHome.Domain.Interfaces;
 
 namespace SmartHome.Application.DTOs;
 
@@ -152,3 +153,7 @@ public record DashboardSummaryDto(
     int UnreadNotifications);
 
 public record BackupInfoDto(string FileName, string Format, long SizeBytes, DateTimeOffset CreatedAt);
+
+public record TuyaConnectRequestDto(string Region, string ClientId, string? ClientSecret, string? UserUid);
+public record TuyaImportRequestDto(long RoomId, List<TuyaCloudDeviceDto> Devices);
+public record TuyaSettingsViewDto(bool Enabled, string Region, string ClientId, bool HasClientSecret, string? UserUid);

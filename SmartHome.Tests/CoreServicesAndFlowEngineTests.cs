@@ -8,6 +8,7 @@ using SmartHome.Application.Services;
 using SmartHome.DeviceGateway;
 using SmartHome.Domain.Entities;
 using SmartHome.Domain.Enums;
+using SmartHome.Domain.Interfaces;
 
 namespace SmartHome.Tests;
 
@@ -172,5 +173,82 @@ public class CoreServicesAndFlowEngineTests
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
         }
+    }
+
+    [Fact]
+    public async Task TuyaCloudClient_SignsRequests_DiscoversDevices_And_SendsCommands()
+    {
+        Assert.Equal("https://openapi.tuyaeu.com", TuyaCloudClient.GetBaseUrl("eu"));
+        Assert.Equal("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", TuyaCloudClient.Sha256Hex(""));
+        var sampleSig = TuyaCloudClient.HmacSha256UpperHex("payload", "secret");
+        Assert.Equal(64, sampleSig.Length);
+        Assert.Equal(sampleSig.ToUpperInvariant(), sampleSig);
+
+        var httpHandler = new TestHttpTransportHandler();
+        var seenAuthHeaders = new List<(string Url, bool HasSign, bool HasToken)>();
+        httpHandler.Responder = req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            seenAuthHeaders.Add((url, req.Headers.Contains("sign") && req.Headers.Contains("client_id"), req.Headers.Contains("access_token")));
+
+            if (url.Contains("/v1.0/token"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"success\":true,\"result\":{\"access_token\":\"tok_test_123\",\"uid\":\"eu123\",\"expire_time\":7200}}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.Contains("/v1.0/users/eu123/devices"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"success\":true,\"result\":[{\"id\":\"bfplug001\",\"name\":\"Умная розетка TY\",\"product_name\":\"Smart Plug 16A\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":425}]}]}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.Contains("/v1.0/iot-03/devices/bfplug001/commands"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":true}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.Contains("/v1.0/devices/bfplug001/status"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"success\":true,\"result\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":425}]}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+
+        var tuya = new TuyaCloudClient(new HttpClient(httpHandler));
+        var cfg = new TuyaCloudConfig("eu", "test_client_id", "test_client_secret", "eu123");
+
+        var (ok, _, list) = await tuya.DiscoverDevicesAsync(cfg);
+        Assert.True(ok);
+        var plug = Assert.Single(list);
+        Assert.Equal("bfplug001", plug.DeviceId);
+        Assert.Equal("Outlet", plug.SuggestedCategory);
+        Assert.Equal("switch_1", plug.SwitchCode);
+        Assert.Equal(42.5m, plug.PowerWatts);
+
+        tuya.Configure(cfg);
+        var cmdRes = await tuya.SendCommandAsync("bfplug001", "switch_1", "turn_on");
+        Assert.True(cmdRes.Success);
+        Assert.Equal(42.5m, cmdRes.MeasuredPowerWatts);
+
+        Assert.Contains(httpHandler.CapturedRequests, r =>
+            r.Method == HttpMethod.Post &&
+            r.Url.Contains("/v1.0/iot-03/devices/bfplug001/commands") &&
+            r.Body != null && r.Body.Contains("\"switch_1\"") && r.Body.Contains("true"));
+        Assert.All(seenAuthHeaders, h => Assert.True(h.HasSign));
+        Assert.Contains(seenAuthHeaders, h => h.Url.Contains("/commands") && h.HasToken);
     }
 }

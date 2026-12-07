@@ -47,9 +47,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 
-// Real IoT Gateways (HTTP/Shelly/Tasmota/ESPHome/Yeelight/WoL/TCP + real MQTTnet client) & SignalR
+// Real IoT Gateways (Tuya Cloud OpenAPI + Shelly/Tasmota/ESPHome/Yeelight/WoL/TCP + real MQTTnet client) & SignalR
+builder.Services.AddSingleton<ITuyaCloudClient, TuyaCloudClient>();
 builder.Services.AddSingleton<IMqttHubManager, RealMqttClientManager>();
-builder.Services.AddSingleton<IDeviceGateway, RealDeviceGateway>();
+builder.Services.AddSingleton<IDeviceGateway>(sp =>
+    new RealDeviceGateway(
+        sp.GetRequiredService<IMqttHubManager>(),
+        null,
+        sp.GetRequiredService<ITuyaCloudClient>()));
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 
 // Application Services
@@ -137,6 +142,9 @@ using (var scope = app.Services.CreateScope())
         await db.Database.EnsureCreatedAsync();
 
     await DbInitializer.SeedAsync(db);
+
+    var storageSvc = scope.ServiceProvider.GetRequiredService<StorageAndHubService>();
+    await storageSvc.ConfigureTuyaFromDbAsync();
 }
 
 app.UseForwardedHeaders();

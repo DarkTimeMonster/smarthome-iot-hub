@@ -87,9 +87,15 @@ public class SmartHomeWebFactory : WebApplicationFactory<Program>
             services.AddDbContext<SmartHomeDbContext>(opts =>
                 opts.UseInMemoryDatabase(_dbName));
 
+            services.RemoveAll<ITuyaCloudClient>();
+            services.AddSingleton<ITuyaCloudClient>(_ => new TuyaCloudClient(new HttpClient(HttpHandler)));
+
             services.RemoveAll<IDeviceGateway>();
             services.AddSingleton<IDeviceGateway>(sp =>
-                new RealDeviceGateway(sp.GetRequiredService<IMqttHubManager>(), new HttpClient(HttpHandler)));
+                new RealDeviceGateway(
+                    sp.GetRequiredService<IMqttHubManager>(),
+                    new HttpClient(HttpHandler),
+                    sp.GetRequiredService<ITuyaCloudClient>()));
         });
     }
 }

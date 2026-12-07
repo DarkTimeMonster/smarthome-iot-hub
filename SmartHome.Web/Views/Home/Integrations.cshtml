@@ -58,6 +58,23 @@
     </div>
 </div>
 
+<!-- Tuya / Smart Life Cloud Integration Card -->
+<div class="sh-card mb-3">
+    <div class="sh-card-header">
+        <div>
+            <h2 class="sh-card-title">☁️ Облако Tuya / Smart Life (розетки и лампы <code>TY</code>)</h2>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+                Работает напрямую из облака (в том числе с Render и с мобильного интернета) — управляет реальными Wi-Fi розетками и лампами Smart Life по официальному OpenAPI v1.0.
+            </div>
+        </div>
+        <span id="tuyaIntBadge" class="sh-pill">Загрузка...</span>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div id="tuyaIntSummary" style="font-size:12.5px;color:var(--text-muted);">Проверка статуса...</div>
+        <a href="/Home/Devices?openTuya=1" class="sh-btn sh-btn-primary sh-btn-sm">☁️ Настроить и импортировать устройства</a>
+    </div>
+</div>
+
 <!-- Rooms / Areas Management -->
 <div class="sh-card mb-3">
     <div class="sh-card-header">
@@ -118,11 +135,26 @@
 @section Scripts {
 <script>
 async function loadIntegrations() {
-  const [settings, rooms, storage] = await Promise.all([
+  const [settings, rooms, storage, tuya] = await Promise.all([
     SmartHome.api('/api/hub/settings'),
     SmartHome.api('/api/rooms'),
-    SmartHome.api('/api/hub/storage')
+    SmartHome.api('/api/hub/storage'),
+    SmartHome.api('/api/tuya/settings').catch(() => null)
   ]);
+
+  if (tuya) {
+    const b = document.getElementById('tuyaIntBadge');
+    const sum = document.getElementById('tuyaIntSummary');
+    if (tuya.enabled) {
+      b.className = 'sh-pill sh-pill-success';
+      b.textContent = `✓ Подключено (${tuya.region})`;
+      sum.textContent = `Access ID: ${tuya.clientId}${tuya.userUid ? ` • User UID: ${tuya.userUid}` : ''}`;
+    } else {
+      b.className = 'sh-pill';
+      b.textContent = 'Не подключено';
+      sum.textContent = 'Подключите ваш аккаунт Smart Life, чтобы управлять умными розетками TY без ручного ввода IP.';
+    }
+  }
 
   document.getElementById('mqttEnabled').checked = !!settings.mqttEnabled;
   document.getElementById('mqttHost').value = settings.mqttHost || 'localhost';

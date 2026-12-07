@@ -55,6 +55,13 @@ public class HubSettings
     public string? MqttPassword { get; set; }
     public bool MqttUseTls { get; set; } = false;
 
+    // Tuya / Smart Life Cloud OpenAPI integration (real Wi-Fi smart plugs, bulbs, switches)
+    public bool TuyaEnabled { get; set; } = false;
+    public string TuyaRegion { get; set; } = "eu"; // eu, eu-west, us, us-east, cn, in
+    public string? TuyaClientId { get; set; }
+    public string? TuyaClientSecret { get; set; }
+    public string? TuyaUserUid { get; set; }
+
     // Recorder retention policy to keep PostgreSQL compact
     public int ReadingsRetentionDays { get; set; } = 10;
     public int EventsRetentionDays { get; set; } = 30;
