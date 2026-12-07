@@ -154,6 +154,13 @@ public record DashboardSummaryDto(
 
 public record BackupInfoDto(string FileName, string Format, long SizeBytes, DateTimeOffset CreatedAt);
 
-public record TuyaConnectRequestDto(string Region, string ClientId, string? ClientSecret, string? UserUid);
+public record TuyaConnectRequestDto(string? Region = null, string? ClientId = null, string? ClientSecret = null, string? UserUid = null);
 public record TuyaImportRequestDto(long RoomId, List<TuyaCloudDeviceDto> Devices);
-public record TuyaSettingsViewDto(bool Enabled, string Region, string ClientId, bool HasClientSecret, string? UserUid);
+public record TuyaSettingsViewDto(
+    bool Enabled,
+    bool IsConfigured,
+    bool ConfiguredByEnv,
+    string Region,
+    string ClientId,
+    bool HasClientSecret,
+    string? UserUid);

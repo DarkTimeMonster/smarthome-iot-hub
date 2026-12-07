@@ -185,7 +185,15 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
 
         var settingsJson = await admin.GetFromJsonAsync<JsonElement>("/api/tuya/settings");
         Assert.True(settingsJson.GetProperty("enabled").GetBoolean());
+        Assert.True(settingsJson.GetProperty("isConfigured").GetBoolean());
         Assert.True(settingsJson.GetProperty("hasClientSecret").GetBoolean());
+
+        // Subsequent 1-click discovery works with empty body {} — ZERO keys needed!
+        var oneClickResp = await admin.PostAsJsonAsync("/api/tuya/discover", new { });
+        Assert.Equal(HttpStatusCode.OK, oneClickResp.StatusCode);
+        var oneClickJson = await oneClickResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(oneClickJson.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, oneClickJson.GetProperty("devices").GetArrayLength());
 
         var importResp = await admin.PostAsJsonAsync("/api/tuya/import", new
         {

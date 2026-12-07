@@ -18,3 +18,11 @@ services:
         fromDatabase:
           name: smarthome-db
           property: connectionString
+      - key: TUYA_REGION
+        value: eu
+      - key: TUYA_CLIENT_ID
+        sync: false
+      - key: TUYA_CLIENT_SECRET
+        sync: false
+      - key: TUYA_USER_UID
+        sync: false

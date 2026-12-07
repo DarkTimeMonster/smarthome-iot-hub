@@ -145,14 +145,16 @@ async function loadIntegrations() {
   if (tuya) {
     const b = document.getElementById('tuyaIntBadge');
     const sum = document.getElementById('tuyaIntSummary');
-    if (tuya.enabled) {
+    if (tuya.isConfigured) {
       b.className = 'sh-pill sh-pill-success';
-      b.textContent = `✓ Подключено (${tuya.region})`;
-      sum.textContent = `Access ID: ${tuya.clientId}${tuya.userUid ? ` • User UID: ${tuya.userUid}` : ''}`;
+      b.textContent = tuya.configuredByEnv ? `✓ Сервер (Render Env • ${tuya.region})` : `✓ Подключено (${tuya.region})`;
+      sum.textContent = tuya.configuredByEnv
+        ? 'Ключи заданы на сервере — в разделе «Устройства» поиск работает в 1 клик без ввода ключей.'
+        : 'Ключи сохранены на сервере — в разделе «Устройства» поиск работает в 1 клик без повторного ввода.';
     } else {
       b.className = 'sh-pill';
       b.textContent = 'Не подключено';
-      sum.textContent = 'Подключите ваш аккаунт Smart Life, чтобы управлять умными розетками TY без ручного ввода IP.';
+      sum.textContent = 'Задайте ключи 1 раз в Render (TUYA_CLIENT_ID / TUYA_CLIENT_SECRET / TUYA_USER_UID) или в разделе «Устройства».';
     }
   }
 

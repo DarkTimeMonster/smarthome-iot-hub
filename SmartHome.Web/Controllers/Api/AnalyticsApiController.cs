@@ -298,7 +298,9 @@ public class AnalyticsApiController : ControllerBase
 
     [HttpPost("tuya/discover")]
     [Authorize(Roles = "Admin")]
-    public async Task<IActionResult> DiscoverTuyaDevices([FromBody] TuyaConnectRequestDto dto, CancellationToken ct)
+    public async Task<IActionResult> DiscoverTuyaDevices(
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] TuyaConnectRequestDto? dto,
+        CancellationToken ct)
     {
         var (ok, message, devices) = await _hub.SaveAndDiscoverTuyaAsync(dto, User.GetUserId(), ct);
         return Ok(new { ok, message, devices });

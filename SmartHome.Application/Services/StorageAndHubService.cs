@@ -153,35 +153,61 @@ public class StorageAndHubService
 
     // --- Real Tuya / Smart Life Cloud OpenAPI integration ---
 
+    private static string? FirstNonEmpty(params string?[] values)
+    {
+        foreach (var v in values)
+            if (!string.IsNullOrWhiteSpace(v)) return v.Trim();
+        return null;
+    }
+
+    private static (string Region, string? ClientId, string? ClientSecret, string? UserUid, bool FromEnv) ResolveTuyaCredentials(
+        HubSettings? s,
+        TuyaConnectRequestDto? dto = null)
+    {
+        var envRegion = Environment.GetEnvironmentVariable("TUYA_REGION");
+        var envId = Environment.GetEnvironmentVariable("TUYA_CLIENT_ID");
+        var envSecret = Environment.GetEnvironmentVariable("TUYA_CLIENT_SECRET");
+        var envUid = Environment.GetEnvironmentVariable("TUYA_USER_UID");
+
+        var region = FirstNonEmpty(dto?.Region, s?.TuyaRegion, envRegion) ?? "eu";
+        var clientId = FirstNonEmpty(dto?.ClientId, s?.TuyaClientId, envId);
+        var secret = FirstNonEmpty(dto?.ClientSecret, s?.TuyaClientSecret, envSecret);
+        var uid = FirstNonEmpty(dto?.UserUid, s?.TuyaUserUid, envUid);
+
+        var fromEnv = !string.IsNullOrWhiteSpace(envId) && !string.IsNullOrWhiteSpace(envSecret);
+        return (region, clientId, secret, uid, fromEnv);
+    }
+
     public async Task<TuyaSettingsViewDto> GetTuyaSettingsAsync(CancellationToken ct = default)
     {
         var s = await GetSettingsAsync(ct);
+        var (region, clientId, secret, uid, fromEnv) = ResolveTuyaCredentials(s);
+        var hasCreds = !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(secret);
         return new TuyaSettingsViewDto(
-            Enabled: s.TuyaEnabled,
-            Region: string.IsNullOrWhiteSpace(s.TuyaRegion) ? "eu" : s.TuyaRegion,
-            ClientId: s.TuyaClientId ?? string.Empty,
-            HasClientSecret: !string.IsNullOrWhiteSpace(s.TuyaClientSecret),
-            UserUid: s.TuyaUserUid);
+            Enabled: hasCreds && (s.TuyaEnabled || fromEnv),
+            IsConfigured: hasCreds,
+            ConfiguredByEnv: fromEnv,
+            Region: region,
+            ClientId: clientId ?? string.Empty,
+            HasClientSecret: !string.IsNullOrWhiteSpace(secret),
+            UserUid: uid);
     }
 
     public async Task ConfigureTuyaFromDbAsync(CancellationToken ct = default)
     {
         if (_tuya == null) return;
         var s = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
-        if (s is { TuyaEnabled: true } &&
-            !string.IsNullOrWhiteSpace(s.TuyaClientId) &&
-            !string.IsNullOrWhiteSpace(s.TuyaClientSecret))
+        var (region, clientId, secret, uid, fromEnv) = ResolveTuyaCredentials(s);
+        if (!string.IsNullOrWhiteSpace(clientId) &&
+            !string.IsNullOrWhiteSpace(secret) &&
+            (fromEnv || s is { TuyaEnabled: true }))
         {
-            _tuya.Configure(new TuyaCloudConfig(
-                string.IsNullOrWhiteSpace(s.TuyaRegion) ? "eu" : s.TuyaRegion,
-                s.TuyaClientId,
-                s.TuyaClientSecret,
-                s.TuyaUserUid));
+            _tuya.Configure(new TuyaCloudConfig(region, clientId, secret, uid));
         }
     }
 
     public async Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> SaveAndDiscoverTuyaAsync(
-        TuyaConnectRequestDto dto,
+        TuyaConnectRequestDto? dto,
         long? actorUserId,
         CancellationToken ct = default)
     {
@@ -189,32 +215,38 @@ public class StorageAndHubService
             return (false, "Клиент Tuya Cloud не зарегистрирован на сервере.", new());
 
         var s = await GetSettingsAsync(ct);
-        var region = string.IsNullOrWhiteSpace(dto.Region) ? "eu" : dto.Region.Trim();
-        var clientId = (dto.ClientId ?? string.Empty).Trim();
-        var secret = !string.IsNullOrWhiteSpace(dto.ClientSecret)
-            ? dto.ClientSecret.Trim()
-            : (s.TuyaClientSecret ?? string.Empty).Trim();
-        var uid = string.IsNullOrWhiteSpace(dto.UserUid) ? null : dto.UserUid.Trim();
+        var (region, clientId, secret, uid, _) = ResolveTuyaCredentials(s, dto);
 
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret))
-            return (false, "Укажите Access ID (Client ID) и Access Secret из вашего проекта Tuya IoT Platform.", new());
+            return (false, "Интеграция Smart Life ещё не настроена на сервере. Раскройте блок «Настройка сервера» ниже или добавьте переменные TUYA_CLIENT_ID и TUYA_CLIENT_SECRET в Render.", new());
 
         var cfg = new TuyaCloudConfig(region, clientId, secret, uid);
         var (ok, message, devices) = await _tuya.DiscoverDevicesAsync(cfg, ct);
 
-        s.TuyaRegion = region;
-        s.TuyaClientId = clientId;
-        s.TuyaClientSecret = secret;
-        s.TuyaUserUid = uid;
-        s.TuyaEnabled = ok || s.TuyaEnabled;
-        s.UpdatedAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        // Persist user-entered credentials to PostgreSQL so they never have to be typed again
+        var userSupplied = !string.IsNullOrWhiteSpace(dto?.ClientId) || !string.IsNullOrWhiteSpace(dto?.ClientSecret) || !string.IsNullOrWhiteSpace(dto?.UserUid);
+        if (userSupplied)
+        {
+            s.TuyaRegion = region;
+            s.TuyaClientId = clientId;
+            s.TuyaClientSecret = secret;
+            s.TuyaUserUid = uid;
+        }
+        if (ok)
+        {
+            s.TuyaEnabled = true;
+            _tuya.Configure(cfg);
+        }
+        if (userSupplied || ok)
+        {
+            s.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+        }
 
         if (ok)
         {
-            _tuya.Configure(cfg);
             await _events.LogEventAsync(EventType.UserAction, EventSeverity.Info,
-                "Подключено облако Tuya / Smart Life",
+                "Поиск устройств Tuya / Smart Life",
                 $"Регион: {region}. Найдено устройств: {devices.Count}.",
                 userId: actorUserId, ct: ct);
         }

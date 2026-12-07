@@ -58,73 +58,70 @@
                     Для Wi-Fi розеток и ламп (<code>TY</code> / Smart Life) выберите карточку <strong>«Tuya / Smart Life»</strong> — она работает прямо с телефона и с облачного сайта. Для локальных устройств дома — «Автопоиск в моем Wi-Fi».
                 </div>
 
-                <!-- Featured Card: Tuya / Smart Life Cloud (works on phone, cloud Render, and Wi-Fi plugs like "TY") -->
-                <div class="sh-card sh-card-hover mb-3" style="cursor:pointer;background:linear-gradient(135deg, rgba(14,165,233,0.12), rgba(16,185,129,0.08));border:1px solid rgba(14,165,233,0.4);padding:15px;" onclick="toggleTuyaPanel()">
+                <!-- Featured Card: 1-Click Smart Life / Tuya Device Discovery (ZERO API keys shown once configured!) -->
+                <div class="sh-card sh-card-hover mb-3" style="cursor:pointer;background:linear-gradient(135deg, rgba(14,165,233,0.14), rgba(16,185,129,0.09));border:1px solid rgba(14,165,233,0.45);padding:15px;" onclick="toggleTuyaPanel()">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                         <div style="display:flex;align-items:center;gap:8px;">
-                            <span style="font-size:24px;">☁️</span>
-                            <span style="font-weight:700;font-size:15px;">Умные розетки и лампы Tuya / Smart Life (<code>TY</code>)</span>
+                            <span style="font-size:24px;">🔍</span>
+                            <span style="font-weight:700;font-size:15px;">Найти мои устройства (Smart Life / Tuya)</span>
                         </div>
-                        <span class="sh-pill sh-pill-success" style="font-size:10.5px;">✓ Работает с телефона и из облака</span>
+                        <span class="sh-pill sh-pill-success" style="font-size:10.5px;">✓ В 1 клик с телефона</span>
                     </div>
                     <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
-                        Если ваша розетка/лампа просит ввести пароль от Wi-Fi и отображается в Bluetooth как <strong>TY</strong> — подключите её через облако Smart Life и управляйте прямо с этого сайта!
+                        Автоматически найдёт ваши умные розетки и лампы (<code>TY</code>) из приложения Smart Life — без ввода IP и технических адресов.
                     </div>
                 </div>
 
-                <!-- Interactive Tuya / Smart Life Cloud Panel -->
+                <!-- 1-Click Smart Life Discovery Panel (Server keys hidden inside collapsed owner section!) -->
                 <div id="tuyaCloudBox" style="display:none;margin-bottom:14px;padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(14,165,233,0.35);">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                        <strong style="font-size:14px;">☁️ Подключение Tuya / Smart Life</strong>
-                        <span id="tuyaStatusPill" class="sh-pill" style="font-size:11px;">Не настроено</span>
-                    </div>
-
-                    <details style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);font-size:12px;line-height:1.5;">
-                        <summary style="cursor:pointer;font-weight:700;color:var(--accent);">📖 Почему розетка просит Wi-Fi и как привязать за 3 шага</summary>
-                        <div style="margin-top:8px;color:var(--text-muted);">
-                            <p style="margin:0 0 6px;">Умные розетки <strong>TY (Tuya)</strong> используют Bluetooth только 1 раз — чтобы получить имя и пароль вашей сети Wi-Fi 2.4 ГГц. Браузеры (Chrome/Safari) по правилам безопасности не дают сайтам передавать пароль вашего Wi-Fi напрямую по Bluetooth, поэтому первичная привязка к Wi-Fi делается в приложении Smart Life, а затем наш сайт напрямую включает/выключает розетку и читает ватты:</p>
-                            <ol style="margin:0;padding-left:18px;">
-                                <li>Добавьте розетку в приложение <strong>Smart Life</strong> (или <strong>Tuya Smart</strong>) на телефоне и введите там ваш Wi-Fi и пароль.</li>
-                                <li>На компьютере откройте бесплатный портал <strong>iot.tuya.com</strong> → создайте Cloud Project (регион <strong>Central Europe</strong>), подключите API <strong>IoT Core</strong>, затем во вкладке <strong>Devices → Link Tuya App Account</strong> отсканируйте QR из приложения Smart Life.</li>
-                                <li>Скопируйте из проекта <strong>Access ID</strong>, <strong>Access Secret</strong> и <strong>User UID</strong> (из вкладки Link Tuya App Account) в поля ниже и нажмите «Найти мои устройства».</li>
-                            </ol>
-                        </div>
-                    </details>
-
-                    <div class="sh-grid-2 mb-2">
-                        <div>
-                            <label class="sh-label">Регион облака Tuya</label>
-                            <select id="tuyaRegion" class="sh-select">
-                                <option value="eu">Central Europe (Россия / Европа)</option>
-                                <option value="eu-west">Western Europe</option>
-                                <option value="us">Western America</option>
-                                <option value="us-east">Eastern America</option>
-                                <option value="cn">China</option>
-                                <option value="in">India</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="sh-label">User UID (из Link Tuya App Account)</label>
-                            <input id="tuyaUserUid" class="sh-input" placeholder="Например: eu1701234567890abc" />
-                        </div>
-                    </div>
-
-                    <div class="sh-grid-2 mb-3">
-                        <div>
-                            <label class="sh-label">Access ID (Client ID)</label>
-                            <input id="tuyaClientId" class="sh-input" placeholder="Из вкладки Overview на iot.tuya.com" />
-                        </div>
-                        <div>
-                            <label class="sh-label">Access Secret</label>
-                            <input id="tuyaClientSecret" type="password" class="sh-input" placeholder="Секретный ключ проекта Tuya" />
-                        </div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+                        <strong style="font-size:14px;">☁️ Ваши устройства Smart Life / Tuya</strong>
+                        <span id="tuyaStatusPill" class="sh-pill" style="font-size:11px;">Проверка...</span>
                     </div>
 
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
-                        <button type="button" class="sh-btn sh-btn-primary sh-btn-sm" id="tuyaDiscoverBtn" onclick="discoverTuyaDevices()">🔍 Найти мои устройства Smart Life</button>
+                        <button type="button" class="sh-btn sh-btn-primary" style="flex:1;justify-content:center;" id="tuyaDiscoverBtn" onclick="discoverTuyaDevices()">🔍 Найти мои устройства</button>
                     </div>
 
-                    <div id="tuyaDevicesArea"></div>
+                    <div id="tuyaDevicesArea" style="margin-bottom:10px;"></div>
+
+                    <!-- Hidden by default once server is configured via Render Env or saved once -->
+                    <details id="tuyaServerSetupDetails" style="border:1px solid var(--border);border-radius:10px;padding:9px 12px;background:var(--surface);">
+                        <summary style="cursor:pointer;font-weight:600;font-size:12px;color:var(--text-muted);">⚙️ Настройка сервера (1 раз для владельца сайта)</summary>
+                        <div style="margin-top:10px;">
+                            <div id="tuyaServerHint" style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;line-height:1.45;">
+                                Владелец сайта указывает ключи проекта <code>iot.tuya.com</code> один раз здесь (или в Render → Environment: <code>TUYA_CLIENT_ID</code>, <code>TUYA_CLIENT_SECRET</code>, <code>TUYA_USER_UID</code>). После этого эти поля скрываются, и поиск работает в 1 клик.
+                            </div>
+                            <div class="sh-grid-2 mb-2">
+                                <div>
+                                    <label class="sh-label">Регион облака</label>
+                                    <select id="tuyaRegion" class="sh-select">
+                                        <option value="eu">Central Europe (Россия / Европа)</option>
+                                        <option value="eu-west">Western Europe</option>
+                                        <option value="us">Western America</option>
+                                        <option value="us-east">Eastern America</option>
+                                        <option value="cn">China</option>
+                                        <option value="in">India</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="sh-label">User UID (из Link App Account)</label>
+                                    <input id="tuyaUserUid" class="sh-input" placeholder="Например: eu1701234567890abc" />
+                                </div>
+                            </div>
+                            <div class="sh-grid-2 mb-2">
+                                <div>
+                                    <label class="sh-label">Access ID (Client ID)</label>
+                                    <input id="tuyaClientId" class="sh-input" placeholder="Из вкладки Overview" />
+                                </div>
+                                <div>
+                                    <label class="sh-label">Access Secret</label>
+                                    <input id="tuyaClientSecret" type="password" class="sh-input" placeholder="Секретный ключ проекта" />
+                                </div>
+                            </div>
+                            <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="discoverTuyaDevices(true)">Сохранить и найти устройства</button>
+                        </div>
+                    </details>
                 </div>
 
                 <div class="sh-grid-2 mb-3">
@@ -589,55 +586,72 @@ function goStep2(expandAdvanced = false, hideAddressField = false) {
 
 function closeDeviceModal() { document.getElementById('deviceModal').classList.remove('open'); }
 
+let tuyaServerReady = false;
+
 async function toggleTuyaPanel(forceOpen = null) {
   const box = document.getElementById('tuyaCloudBox');
   const open = forceOpen !== null ? forceOpen : (box.style.display === 'none');
   box.style.display = open ? 'block' : 'none';
   if (open) {
     document.getElementById('phoneHelperBox').style.display = 'none';
+    const setupDetails = document.getElementById('tuyaServerSetupDetails');
+    const pill = document.getElementById('tuyaStatusPill');
     try {
       const st = await SmartHome.api('/api/tuya/settings');
+      tuyaServerReady = !!st.isConfigured;
       document.getElementById('tuyaRegion').value = st.region || 'eu';
       document.getElementById('tuyaClientId').value = st.clientId || '';
       document.getElementById('tuyaUserUid').value = st.userUid || '';
       const secEl = document.getElementById('tuyaClientSecret');
       secEl.value = '';
-      secEl.placeholder = st.hasClientSecret ? 'Уже сохранён (оставьте пустым, чтобы не менять)' : 'Секретный ключ проекта Tuya';
-      const pill = document.getElementById('tuyaStatusPill');
-      if (st.enabled) {
+      secEl.placeholder = st.hasClientSecret ? 'Уже сохранён на сервере (оставьте пустым)' : 'Секретный ключ проекта';
+
+      if (st.isConfigured) {
         pill.className = 'sh-pill sh-pill-success';
-        pill.textContent = '✓ Подключено';
+        pill.textContent = st.configuredByEnv ? '✓ Готово (сервер)' : '✓ Готово';
+        setupDetails.open = false;
+        // Auto-discover immediately in 1 click when server is already configured!
+        await discoverTuyaDevices(false);
       } else {
-        pill.className = 'sh-pill';
-        pill.textContent = 'Не настроено';
+        pill.className = 'sh-pill sh-pill-warning';
+        pill.textContent = 'Требуется настройка сервера';
+        setupDetails.open = true;
       }
     } catch { }
   }
 }
 
-async function discoverTuyaDevices() {
+async function discoverTuyaDevices(sendFormOverrides = false) {
   const btn = document.getElementById('tuyaDiscoverBtn');
   const area = document.getElementById('tuyaDevicesArea');
+  const setupDetails = document.getElementById('tuyaServerSetupDetails');
   btn.disabled = true;
-  btn.textContent = '⏳ Подключаюсь к Tuya Cloud...';
-  area.innerHTML = '<div style="color:var(--accent);font-size:12.5px;">Запрашиваю список ваших устройств из облака Smart Life...</div>';
+  btn.textContent = '⏳ Ищу ваши устройства...';
+  area.innerHTML = '<div style="color:var(--accent);font-size:12.5px;">Подключаюсь к Smart Life и ищу ваши устройства...</div>';
   try {
+    const body = sendFormOverrides || !tuyaServerReady
+      ? {
+          region: document.getElementById('tuyaRegion').value,
+          clientId: document.getElementById('tuyaClientId').value.trim() || null,
+          clientSecret: document.getElementById('tuyaClientSecret').value.trim() || null,
+          userUid: document.getElementById('tuyaUserUid').value.trim() || null
+        }
+      : {};
+
     const res = await SmartHome.api('/api/tuya/discover', {
       method: 'POST',
-      body: {
-        region: document.getElementById('tuyaRegion').value,
-        clientId: document.getElementById('tuyaClientId').value.trim(),
-        clientSecret: document.getElementById('tuyaClientSecret').value.trim() || null,
-        userUid: document.getElementById('tuyaUserUid').value.trim() || null
-      }
+      body
     });
     if (!res.ok) {
       area.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;line-height:1.45;">✕ ${SmartHome.esc(res.message)}</div>`;
+      setupDetails.open = true;
       return;
     }
+    tuyaServerReady = true;
+    setupDetails.open = false;
     const pill = document.getElementById('tuyaStatusPill');
     pill.className = 'sh-pill sh-pill-success';
-    pill.textContent = '✓ Подключено';
+    pill.textContent = '✓ Готово';
 
     lastTuyaDevices = res.devices || [];
     if (!lastTuyaDevices.length) {
@@ -650,7 +664,7 @@ async function discoverTuyaDevices() {
     area.innerHTML = `<div style="color:var(--danger);font-size:12.5px;">Ошибка: ${SmartHome.esc(e.message)}</div>`;
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔍 Найти мои устройства Smart Life';
+    btn.textContent = '🔍 Найти мои устройства';
   }
 }
 
