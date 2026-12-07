@@ -57,9 +57,9 @@ function onPeriodChange() {
   loadEnergy();
 }
 
-async function loadEnergy() {
+async function loadEnergy(syncLive = false) {
   const hours = Number(document.getElementById('enHoursSel').value);
-  const data = await SmartHome.api(`/api/energy?hours=${hours}`);
+  const data = await SmartHome.api(`/api/energy?hours=${hours}${syncLive ? '&sync=true' : ''}`);
 
   document.getElementById('enWatts').textContent = `${data.currentTotalWatts} Вт`;
   document.getElementById('enKwh').textContent = `${data.totalKwh24h} кВт·ч`;
@@ -136,8 +136,8 @@ async function loadEnergy() {
 document.addEventListener('DOMContentLoaded', () => {
   const savedHours = SmartHome.getPrefs().energyPeriodHours || 24;
   document.getElementById('enHoursSel').value = String(savedHours);
-  loadEnergy();
-  SmartHome.on('deviceUpdated', () => loadEnergy());
+  loadEnergy(true);
+  SmartHome.on('deviceUpdated', () => loadEnergy(false));
 });
 </script>
 }

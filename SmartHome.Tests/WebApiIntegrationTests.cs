@@ -210,6 +210,56 @@ public class WebApiIntegrationTests : IClassFixture<SmartHomeWebFactory>
         Assert.True(cmdJson.GetProperty("ok").GetBoolean());
         Assert.Equal(18.5m, cmdJson.GetProperty("device").GetProperty("currentPowerWatts").GetDecimal());
 
+        // Simulate user turning off the plug PHYSICALLY -> POST /api/devices/sync detects Off & 0 W!
+        isolatedFactory.HttpHandler.Responder = req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("/v1.0/token"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":{\"access_token\":\"tok_e2e\",\"uid\":\"eu999\",\"expire_time\":7200}}", System.Text.Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/users/eu999/devices"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"result\":[{\"id\":\"bf_ty_01\",\"name\":\"Розетка TY\",\"product_name\":\"TY Smart Plug\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":false},{\"code\":\"cur_power\",\"value\":0}]}]}", System.Text.Encoding.UTF8, "application/json")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+        var syncResp = await admin.PostAsync("/api/devices/sync", null);
+        Assert.Equal(HttpStatusCode.OK, syncResp.StatusCode);
+        var devAfterSync = await admin.GetFromJsonAsync<JsonElement>($"/api/devices/{importedId}");
+        Assert.Equal("Off", devAfterSync.GetProperty("status").GetString());
+        Assert.Equal(0m, devAfterSync.GetProperty("currentPowerWatts").GetDecimal());
+
+        // Timezone sync + schedule scenario auto-normalization (9:5 -> 09:05 & TriggerType -> Schedule)
+        var tzResp = await admin.PostAsJsonAsync("/api/hub/timezone", new { offsetMinutes = 120 });
+        Assert.Equal(HttpStatusCode.OK, tzResp.StatusCode);
+        Assert.Equal(120, (await tzResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("offsetMinutes").GetInt32());
+
+        var schedGraph = JsonSerializer.Serialize(new
+        {
+            nodes = new object[]
+            {
+                new { id = "n1", type = "trigger_schedule", label = "Таймер", x = 60, y = 100, config = new Dictionary<string, object?> { ["time"] = "9:5" } },
+                new { id = "n2", type = "action_device", label = "Розетка", x = 320, y = 100, config = new Dictionary<string, object?> { ["deviceId"] = importedId, ["command"] = "turn_off" } }
+            },
+            edges = new object[] { new { id = "e1", source = "n1", sourcePort = "out", target = "n2" } }
+        });
+        var scResp = await admin.PostAsJsonAsync("/api/scenarios", new
+        {
+            name = "Выключить утром",
+            description = "",
+            triggerType = "Manual",
+            scheduleTime = (string?)null,
+            isEnabled = true,
+            flowGraphJson = schedGraph
+        });
+        Assert.Equal(HttpStatusCode.OK, scResp.StatusCode);
+        var scJson = await scResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Schedule", scJson.GetProperty("triggerType").GetString());
+        Assert.Equal("09:05", scJson.GetProperty("scheduleTime").GetString());
+
         // Non-admin cannot access Tuya Cloud credentials
         var family = isolatedFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = true });
         Assert.Equal(HttpStatusCode.OK, (await family.PostAsJsonAsync("/api/auth/login", new { login = "family", password = "Family123!" })).StatusCode);

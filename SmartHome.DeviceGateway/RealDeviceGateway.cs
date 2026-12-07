@@ -737,7 +737,24 @@ public class RealDeviceGateway : IDeviceGateway
         var body = await resp.Content.ReadAsStringAsync(ct);
         sw.Stop();
         if (resp.IsSuccessStatusCode)
-            return new DeviceCommandResult(true, $"Устройство на связи: HTTP {(int)resp.StatusCode} за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, RawResponse: TrimBody(body));
+        {
+            decimal? watts = ExtractNumericValue(body, "apower") ?? ExtractNumericValue(body, "meters.0.power") ?? ExtractNumericValue(body, "power");
+            bool? actualIsOn = null;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var r = doc.RootElement;
+                if (r.ValueKind == JsonValueKind.Object)
+                {
+                    if (r.TryGetProperty("output", out var oEl) && (oEl.ValueKind == JsonValueKind.True || oEl.ValueKind == JsonValueKind.False))
+                        actualIsOn = oEl.GetBoolean();
+                    else if (r.TryGetProperty("ison", out var iEl) && (iEl.ValueKind == JsonValueKind.True || iEl.ValueKind == JsonValueKind.False))
+                        actualIsOn = iEl.GetBoolean();
+                }
+            }
+            catch { }
+            return new DeviceCommandResult(true, $"Устройство на связи: HTTP {(int)resp.StatusCode} за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: watts, RawResponse: TrimBody(body), ActualIsOn: actualIsOn);
+        }
         return new DeviceCommandResult(false, $"Узел ответил ошибкой HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).", true, (int)sw.ElapsedMilliseconds, RawResponse: TrimBody(body));
     }
 

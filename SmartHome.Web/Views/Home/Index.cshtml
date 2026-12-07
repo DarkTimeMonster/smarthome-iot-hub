@@ -119,14 +119,15 @@
 <script>
 let energyChart = null;
 
-async function loadDashboard() {
+async function loadDashboard(syncLive = false) {
+  const syncQs = syncLive ? '?sync=true' : '';
   const [summary, rooms, devices, sensors, scenarios, energy, events] = await Promise.all([
-    SmartHome.api('/api/dashboard'),
+    SmartHome.api('/api/dashboard' + syncQs),
     SmartHome.api('/api/rooms'),
-    SmartHome.api('/api/devices'),
+    SmartHome.api('/api/devices' + syncQs),
     SmartHome.api('/api/sensors'),
     SmartHome.api('/api/scenarios'),
-    SmartHome.api('/api/energy?hours=24'),
+    SmartHome.api('/api/energy?hours=24' + (syncLive ? '&sync=true' : '')),
     SmartHome.api('/api/events?limit=8')
   ]);
 
@@ -271,9 +272,9 @@ async function runPreset(id, name) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  loadDashboard();
+  loadDashboard(true);
   ['deviceUpdated', 'sensorUpdated', 'securityUpdated', 'eventCreated'].forEach(ev =>
-    SmartHome.on(ev, () => loadDashboard()));
+    SmartHome.on(ev, () => loadDashboard(false)));
 });
 </script>
 }

@@ -22,7 +22,9 @@ public class RealIoTHubBackgroundService : BackgroundService
     private readonly IConfiguration _config;
     private readonly ILogger<RealIoTHubBackgroundService> _logger;
     private readonly Dictionary<long, DateTimeOffset> _lastPolled = new();
-    private string _lastScheduleMinute = string.Empty;
+    private readonly HashSet<string> _executedScenarioMinutes = new();
+    private string _lastScheduleDate = string.Empty;
+    private DateTimeOffset _lastTuyaLiveSync = DateTimeOffset.MinValue;
     private DateOnly _lastPurgeDate = DateOnly.MinValue;
 
     public RealIoTHubBackgroundService(
@@ -123,10 +125,18 @@ public class RealIoTHubBackgroundService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SmartHomeDbContext>();
         var sensorSvc = scope.ServiceProvider.GetRequiredService<SensorService>();
+        var deviceSvc = scope.ServiceProvider.GetRequiredService<DeviceService>();
         var flowEngine = scope.ServiceProvider.GetRequiredService<VisualFlowEngineService>();
         var storageSvc = scope.ServiceProvider.GetRequiredService<StorageAndHubService>();
 
         var now = DateTimeOffset.UtcNow;
+
+        // 0. Sync live Tuya / Smart Life physical state & power every 25 seconds (detects manual button presses + accurate kWh)
+        if ((now - _lastTuyaLiveSync).TotalSeconds >= 25)
+        {
+            _lastTuyaLiveSync = now;
+            await deviceSvc.SyncTuyaDevicesLiveAsync(force: false, ct);
+        }
 
         // 1. Poll real HttpPoll sensors according to their PollIntervalSeconds
         var httpSensors = await db.Sensors.AsNoTracking()
@@ -143,20 +153,33 @@ public class RealIoTHubBackgroundService : BackgroundService
             await sensorSvc.PollHttpSensorNowAsync(sensor.Id, ct);
         }
 
-        // 2. Evaluate real HH:mm scheduled scenarios once per minute
-        var currentMinute = DateTime.Now.ToString("HH:mm");
-        if (currentMinute != _lastScheduleMinute)
-        {
-            _lastScheduleMinute = currentMinute;
-            var scheduled = await db.AutomationScenarios.AsNoTracking()
-                .Where(s => s.IsEnabled && s.TriggerType == ScenarioTriggerType.Schedule && s.ScheduleTime == currentMinute)
-                .ToListAsync(ct);
+        // 2. Evaluate real HH:mm scheduled scenarios using the user's configured local timezone offset (works on UTC Render!)
+        var tzOffsetMin = await storageSvc.GetTimeZoneOffsetMinutesAsync(ct);
+        var localNow = now.ToOffset(TimeSpan.FromMinutes(tzOffsetMin));
+        var todayStr = localNow.ToString("yyyy-MM-dd");
+        var currentMinute = localNow.ToString("HH:mm");
 
-            foreach (var sc in scheduled)
-            {
-                _logger.LogInformation("Executing scheduled scenario {Name} at {Time}", sc.Name, currentMinute);
-                await flowEngine.ExecuteScenarioAsync(sc.Id, triggerReason: $"Расписание {currentMinute}", ct: ct);
-            }
+        if (todayStr != _lastScheduleDate)
+        {
+            _lastScheduleDate = todayStr;
+            _executedScenarioMinutes.Clear();
+        }
+
+        var enabledScenarios = await db.AutomationScenarios.AsNoTracking()
+            .Where(s => s.IsEnabled)
+            .ToListAsync(ct);
+
+        foreach (var sc in enabledScenarios)
+        {
+            var times = VisualFlowEngineService.ExtractScheduleTimes(sc);
+            if (!times.Contains(currentMinute)) continue;
+
+            var runKey = $"{sc.Id}@{todayStr}_{currentMinute}";
+            if (!_executedScenarioMinutes.Add(runKey)) continue;
+
+            var utcLbl = $"UTC{(tzOffsetMin >= 0 ? "+" : "")}{tzOffsetMin / 60}";
+            _logger.LogInformation("Executing scheduled scenario {Name} at {Time} ({Tz})", sc.Name, currentMinute, utcLbl);
+            await flowEngine.ExecuteScenarioAsync(sc.Id, triggerReason: $"Расписание {currentMinute} ({utcLbl})", ct: ct);
         }
 
         // 3. Daily automatic Recorder retention purge to keep PostgreSQL compact

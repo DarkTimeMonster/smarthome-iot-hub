@@ -317,6 +317,12 @@ window.SmartHome = (function () {
 
     const bellBtn = document.getElementById('notifBellBtn');
     const notifMenu = document.getElementById('notifMenu');
+
+    // Auto-sync user's browser timezone offset to server so scheduled scenarios fire on user's local clock (not Render UTC!)
+    if (document.getElementById('signalrStatusPill')) {
+      const offsetMinutes = -new Date().getTimezoneOffset();
+      api('/api/hub/timezone', { method: 'POST', body: { offsetMinutes } }).catch(() => { });
+    }
     if (bellBtn && notifMenu) {
       bellBtn.addEventListener('click', (e) => {
         e.stopPropagation();

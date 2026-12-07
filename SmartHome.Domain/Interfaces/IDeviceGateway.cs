@@ -8,7 +8,8 @@ public record DeviceCommandResult(
     bool DeviceOffline = false,
     int LatencyMs = 0,
     decimal? MeasuredPowerWatts = null,
-    string? RawResponse = null);
+    string? RawResponse = null,
+    bool? ActualIsOn = null);
 
 public record DeviceConnectionProbe(
     string Protocol,

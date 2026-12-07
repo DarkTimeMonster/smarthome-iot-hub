@@ -247,6 +247,9 @@ namespace SmartHome.DAL.Migrations
                     b.Property<int>("ReadingsRetentionDays")
                         .HasColumnType("integer");
 
+                    b.Property<int>("TimeZoneOffsetMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("TuyaClientId")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");

@@ -66,5 +66,8 @@ public class HubSettings
     public int ReadingsRetentionDays { get; set; } = 10;
     public int EventsRetentionDays { get; set; } = 30;
     public int EnergyRetentionDays { get; set; } = 30;
+
+    // User's local UTC offset in minutes (auto-synced from browser so Render UTC servers run schedules on user's local clock)
+    public int TimeZoneOffsetMinutes { get; set; } = 120;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

@@ -19,10 +19,13 @@
                 <option value="Security">Охрана</option>
             </select>
         </div>
-        @if (canManage)
-        {
-            <button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить устройство</button>
-        }
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="sh-btn" id="syncDevicesBtn" onclick="syncDevicesNow()" title="Проверить реальное состояние всех устройств прямо сейчас">🔄 Обновить статусы</button>
+            @if (canManage)
+            {
+                <button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить устройство</button>
+            }
+        </div>
     </div>
 </div>
 
@@ -348,7 +351,7 @@ async function initDevicesPage() {
   if (prefs.defaultRoomId && allRooms.some(r => r.id === Number(prefs.defaultRoomId))) {
     document.getElementById('devRoomFilter').value = String(prefs.defaultRoomId);
   }
-  await loadDevices();
+  await loadDevices(true);
 
   const qs = new URLSearchParams(window.location.search);
   if (canManage && qs.get('openTuya') === '1') {
@@ -413,7 +416,7 @@ function humanConnectionLabel(proto) {
   return 'Домашний Wi-Fi';
 }
 
-async function loadDevices() {
+async function loadDevices(syncLive = false) {
   const params = new URLSearchParams();
   const s = document.getElementById('devSearch').value.trim();
   const r = document.getElementById('devRoomFilter').value;
@@ -421,6 +424,7 @@ async function loadDevices() {
   if (s) params.set('search', s);
   if (r) params.set('roomId', r);
   if (c) params.set('category', c);
+  if (syncLive) params.set('sync', 'true');
 
   currentDevices = await SmartHome.api('/api/devices?' + params.toString());
   const grid = document.getElementById('devicesGrid');
@@ -1014,6 +1018,20 @@ async function testDeviceConnection() {
   } catch (e) {
     box.innerHTML = `<span style="color:var(--danger);">${SmartHome.esc(e.message)}</span>`;
   } finally { btn.disabled = false; }
+}
+
+async function syncDevicesNow() {
+  const btn = document.getElementById('syncDevicesBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Проверка...'; }
+  try {
+    await SmartHome.api('/api/devices/sync', { method: 'POST' });
+    await loadDevices(false);
+    SmartHome.toast('Статусы обновлены', 'Реальное состояние устройств синхронизировано.', 'success');
+  } catch (e) {
+    SmartHome.toast('Ошибка синхронизации', e.message, 'danger');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Обновить статусы'; }
+  }
 }
 
 async function pingDevice(id) {

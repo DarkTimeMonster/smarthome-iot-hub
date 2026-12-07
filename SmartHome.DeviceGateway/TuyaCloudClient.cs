@@ -143,9 +143,7 @@ public class TuyaCloudClient : ITuyaCloudClient
 
             var switchCode = PickSwitchCode(statuses, tuyaCat);
             var isOn = statuses.TryGetValue(switchCode, out var swVal) && swVal.ValueKind == JsonValueKind.True;
-            decimal? powerWatts = null;
-            if (statuses.TryGetValue("cur_power", out var pVal) && pVal.ValueKind == JsonValueKind.Number)
-                powerWatts = Math.Round(pVal.GetDecimal() / 10m, 1);
+            var powerWatts = ExtractPowerWatts(statuses, isOn);
 
             var supportsDim = statuses.ContainsKey("bright_value_v2") || statuses.ContainsKey("bright_value");
             var supportsColor = statuses.ContainsKey("colour_data_v2") || statuses.ContainsKey("colour_data");
@@ -226,7 +224,16 @@ public class TuyaCloudClient : ITuyaCloudClient
         if (!ok)
             return new DeviceCommandResult(false, $"Tuya Cloud: {err}", true, (int)sw.ElapsedMilliseconds);
 
-        // Optionally fetch fresh power draw for smart plugs
+        // When turning OFF, power is immediately 0 W (don't read stale pre-off cur_power from Tuya Cloud!)
+        if (cmdLower is "turn_off" or "unlock")
+            return new DeviceCommandResult(true, $"Tuya Cloud выключил устройство ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false);
+
+        // On real network calls, give the smart plug a brief moment to energize the load before reading cur_power
+        if (sw.ElapsedMilliseconds > 15)
+        {
+            try { await Task.Delay(450, ct); } catch { }
+        }
+
         decimal? watts = null;
         try
         {
@@ -235,7 +242,7 @@ public class TuyaCloudClient : ITuyaCloudClient
         }
         catch { }
 
-        return new DeviceCommandResult(true, $"Tuya Cloud выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, watts);
+        return new DeviceCommandResult(true, $"Tuya Cloud выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: watts, ActualIsOn: true);
     }
 
     public async Task<DeviceCommandResult> GetDeviceStatusAsync(
@@ -253,23 +260,62 @@ public class TuyaCloudClient : ITuyaCloudClient
             return new DeviceCommandResult(false, tokErr ?? "Ошибка токена Tuya.", true, (int)sw.ElapsedMilliseconds);
 
         var baseUrl = GetBaseUrl(cfg.Region);
-        var (ok, root, err) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v1.0/devices/{tuyaDeviceId}/status", null, ct);
-        sw.Stop();
+        var statuses = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        bool? onlineFlag = null;
+        string tuyaCat = "cz";
 
-        if (!ok)
-            return new DeviceCommandResult(false, $"Tuya статус: {err}", true, (int)sw.ElapsedMilliseconds);
-
-        decimal? powerWatts = null;
-        if (root.TryGetProperty("result", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        // 1. Prefer GET /v1.0/devices/{id} which returns BOTH real `online` flag AND live `status` DPs
+        var (detOk, detRoot, _) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v1.0/devices/{tuyaDeviceId}", null, ct);
+        if (detOk && detRoot.TryGetProperty("result", out var detRes) && detRes.ValueKind == JsonValueKind.Object)
         {
-            foreach (var item in arr.EnumerateArray())
+            if (detRes.TryGetProperty("online", out var onEl) && (onEl.ValueKind == JsonValueKind.True || onEl.ValueKind == JsonValueKind.False))
+                onlineFlag = onEl.GetBoolean();
+            tuyaCat = (GetStr(detRes, "category") ?? "cz").ToLowerInvariant();
+            if (detRes.TryGetProperty("status", out var detSt) && detSt.ValueKind == JsonValueKind.Array)
             {
-                if (GetStr(item, "code") == "cur_power" && item.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.Number)
-                    powerWatts = Math.Round(v.GetDecimal() / 10m, 1);
+                foreach (var item in detSt.EnumerateArray())
+                {
+                    var code = GetStr(item, "code");
+                    if (!string.IsNullOrWhiteSpace(code) && item.TryGetProperty("value", out var v))
+                        statuses[code] = v.Clone();
+                }
             }
         }
 
-        return new DeviceCommandResult(true, $"Tuya Cloud: устройство на связи ({sw.ElapsedMilliseconds} мс).", false, (int)sw.ElapsedMilliseconds, powerWatts);
+        // 2. Fall back to /v1.0/devices/{id}/status if status DPs weren't returned above
+        if (statuses.Count == 0)
+        {
+            var (ok, root, err) = await SendSignedAsync(cfg, token, HttpMethod.Get, baseUrl, $"/v1.0/devices/{tuyaDeviceId}/status", null, ct);
+            if (!ok)
+            {
+                sw.Stop();
+                return new DeviceCommandResult(false, $"Tuya статус: {err}", true, (int)sw.ElapsedMilliseconds);
+            }
+            if (root.TryGetProperty("result", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var code = GetStr(item, "code");
+                    if (!string.IsNullOrWhiteSpace(code) && item.TryGetProperty("value", out var v))
+                        statuses[code] = v.Clone();
+                }
+            }
+        }
+        sw.Stop();
+
+        if (onlineFlag == false)
+            return new DeviceCommandResult(false, "Устройство Tuya не в сети (отключено от питания или Wi-Fi).", true, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false);
+
+        var switchCode = PickSwitchCode(statuses, tuyaCat);
+        bool? actualIsOn = null;
+        if (statuses.TryGetValue(switchCode, out var swEl) && (swEl.ValueKind == JsonValueKind.True || swEl.ValueKind == JsonValueKind.False))
+            actualIsOn = swEl.GetBoolean();
+
+        var powerWatts = ExtractPowerWatts(statuses, actualIsOn ?? true);
+        var stateRu = actualIsOn.HasValue ? (actualIsOn.Value ? "Включено" : "Выключено") : "Онлайн";
+        var powerRu = powerWatts.HasValue ? $", {powerWatts.Value:0.0} Вт" : "";
+
+        return new DeviceCommandResult(true, $"Tuya Cloud: {stateRu}{powerRu} ({sw.ElapsedMilliseconds} мс).", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: powerWatts, ActualIsOn: actualIsOn);
     }
 
     private async Task<(bool Ok, string? Token, string? Uid, string? Error)> AcquireTokenAsync(TuyaCloudConfig cfg, CancellationToken ct)
@@ -368,6 +414,24 @@ public class TuyaCloudClient : ITuyaCloudClient
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
         var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(message));
         return Convert.ToHexString(hash).ToUpperInvariant();
+    }
+
+    private static decimal? ExtractPowerWatts(Dictionary<string, JsonElement> statuses, bool isOn)
+    {
+        if (!isOn) return 0m;
+
+        // Tuya standard smart plugs (category cz/pc) report cur_power in 0.1 W units (scale=1)
+        if (statuses.TryGetValue("cur_power", out var pVal) && pVal.ValueKind == JsonValueKind.Number)
+            return Math.Max(0m, Math.Round(pVal.GetDecimal() / 10m, 1));
+
+        // Fallback: compute from cur_current (mA) * cur_voltage (0.1 V) / 10000 = W
+        if (statuses.TryGetValue("cur_current", out var cVal) && cVal.ValueKind == JsonValueKind.Number &&
+            statuses.TryGetValue("cur_voltage", out var vVal) && vVal.ValueKind == JsonValueKind.Number)
+        {
+            return Math.Max(0m, Math.Round(cVal.GetDecimal() * vVal.GetDecimal() / 10000m, 1));
+        }
+
+        return null;
     }
 
     private static string PickSwitchCode(Dictionary<string, JsonElement> statuses, string tuyaCat)

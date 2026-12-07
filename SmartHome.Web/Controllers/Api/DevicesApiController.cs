@@ -76,8 +76,12 @@ public class DevicesApiController : ControllerBase
         [FromQuery] long? roomId = null,
         [FromQuery] DeviceCategory? category = null,
         [FromQuery] string? search = null,
+        [FromQuery] bool sync = false,
         CancellationToken ct = default)
     {
+        if (sync)
+            await _devices.SyncTuyaDevicesLiveAsync(force: false, ct);
+
         var uid = User.GetUserId();
         var role = User.GetUserRole();
         var all = await _devices.GetDevicesAsync(roomId, category, search, ct);
@@ -180,12 +184,19 @@ public class DevicesApiController : ControllerBase
         return Ok(new { ok = true });
     }
 
+    [HttpPost("devices/sync")]
+    public async Task<IActionResult> SyncDevices(CancellationToken ct)
+    {
+        var updated = await _devices.SyncTuyaDevicesLiveAsync(force: true, ct);
+        return Ok(new { ok = true, updatedCount = updated });
+    }
+
     [HttpPost("devices/{id:long}/ping")]
     public async Task<IActionResult> PingDevice(long id, CancellationToken ct)
     {
         var (ok, message, device, raw) = await _devices.PingDeviceAsync(id, ct);
         if (device == null) return NotFound(new { error = message });
-        return Ok(new { ok, message, isOnline = device.IsOnline, status = device.Status.ToString(), rawResponse = raw });
+        return Ok(new { ok, message, isOnline = device.IsOnline, status = device.Status.ToString(), currentPowerWatts = device.CurrentPowerWatts, rawResponse = raw });
     }
 
     [HttpPost("devices/{id:long}/command")]

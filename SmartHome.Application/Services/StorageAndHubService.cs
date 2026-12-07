@@ -334,4 +334,23 @@ public class StorageAndHubService
 
         return (true, $"Добавлено устройств: {imported.Count}. Теперь ими можно управлять прямо с сайта!", imported);
     }
+
+    public async Task<int> GetTimeZoneOffsetMinutesAsync(CancellationToken ct = default)
+    {
+        var s = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        return s?.TimeZoneOffsetMinutes ?? 120;
+    }
+
+    public async Task<int> SetTimeZoneOffsetMinutesAsync(int offsetMinutes, CancellationToken ct = default)
+    {
+        var clamped = Math.Clamp(offsetMinutes, -720, 840);
+        var s = await GetSettingsAsync(ct);
+        if (s.TimeZoneOffsetMinutes != clamped)
+        {
+            s.TimeZoneOffsetMinutes = clamped;
+            s.UpdatedAt = DateTimeOffset.UtcNow;
+            await _db.SaveChangesAsync(ct);
+        }
+        return clamped;
+    }
 }

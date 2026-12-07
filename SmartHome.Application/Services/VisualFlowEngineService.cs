@@ -56,6 +56,33 @@ public class VisualFlowEngineService
         if (graph == null)
             throw new ArgumentException("Некорректный JSON-граф визуального сценария.");
 
+        // Automatically keep trigger_schedule node time & scenario ScheduleTime / TriggerType in sync!
+        var triggerType = dto.TriggerType;
+        var scheduleTime = NormalizeTimeHhMm(dto.ScheduleTime);
+        var schedNode = graph.Nodes.FirstOrDefault(n =>
+            n.Type.Equals("trigger_schedule", StringComparison.OrdinalIgnoreCase));
+
+        if (schedNode != null)
+        {
+            var nodeTime = NormalizeTimeHhMm(GetString(schedNode.Config, "time"));
+            var effectiveTime = nodeTime ?? scheduleTime;
+            if (!string.IsNullOrWhiteSpace(effectiveTime))
+            {
+                scheduleTime = effectiveTime;
+                schedNode.Config["time"] = effectiveTime;
+                triggerType = ScenarioTriggerType.Schedule;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(scheduleTime) && triggerType == ScenarioTriggerType.Manual)
+        {
+            triggerType = ScenarioTriggerType.Schedule;
+        }
+
+        var normalizedGraphJson = JsonSerializer.Serialize(graph, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        });
+
         AutomationScenario scenario;
         if (dto.Id.HasValue && dto.Id.Value > 0)
         {
@@ -63,10 +90,10 @@ public class VisualFlowEngineService
                 ?? throw new KeyNotFoundException("Сценарий не найден.");
             scenario.Name = dto.Name.Trim();
             scenario.Description = dto.Description?.Trim() ?? string.Empty;
-            scenario.TriggerType = dto.TriggerType;
-            scenario.ScheduleTime = dto.ScheduleTime;
+            scenario.TriggerType = triggerType;
+            scenario.ScheduleTime = scheduleTime;
             scenario.IsEnabled = dto.IsEnabled;
-            scenario.FlowGraphJson = dto.FlowGraphJson;
+            scenario.FlowGraphJson = normalizedGraphJson;
             scenario.UpdatedAt = DateTimeOffset.UtcNow;
         }
         else
@@ -75,10 +102,10 @@ public class VisualFlowEngineService
             {
                 Name = dto.Name.Trim(),
                 Description = dto.Description?.Trim() ?? string.Empty,
-                TriggerType = dto.TriggerType,
-                ScheduleTime = dto.ScheduleTime,
+                TriggerType = triggerType,
+                ScheduleTime = scheduleTime,
                 IsEnabled = dto.IsEnabled,
-                FlowGraphJson = dto.FlowGraphJson,
+                FlowGraphJson = normalizedGraphJson,
                 LastStatus = "Создан",
                 CreatedByUserId = actorUserId,
                 CreatedAt = DateTimeOffset.UtcNow,
@@ -364,9 +391,11 @@ public class VisualFlowEngineService
 
             case "cond_time_range":
             {
-                var fromStr = GetString(node.Config, "from") ?? "00:00";
-                var toStr = GetString(node.Config, "to") ?? "23:59";
-                var nowTime = DateTime.Now.TimeOfDay;
+                var fromStr = NormalizeTimeHhMm(GetString(node.Config, "from")) ?? "00:00";
+                var toStr = NormalizeTimeHhMm(GetString(node.Config, "to")) ?? "23:59";
+                var tzSettings = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+                var tzOffset = TimeSpan.FromMinutes(tzSettings?.TimeZoneOffsetMinutes ?? 120);
+                var nowTime = DateTimeOffset.UtcNow.ToOffset(tzOffset).TimeOfDay;
                 if (TimeSpan.TryParse(fromStr, out var fromTs) && TimeSpan.TryParse(toStr, out var toTs))
                 {
                     bool inRange = fromTs <= toTs
@@ -472,6 +501,38 @@ public class VisualFlowEngineService
             default:
                 return ("passed", $"Узел {node.Type} пройден.", "out");
         }
+    }
+
+    public static string? NormalizeTimeHhMm(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim().Replace('.', ':');
+        var parts = s.Split(':', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return null;
+        if (int.TryParse(parts[0], out var h) && int.TryParse(parts[1], out var m) && h >= 0 && h <= 23 && m >= 0 && m <= 59)
+            return $"{h:D2}:{m:D2}";
+        return null;
+    }
+
+    /// <summary>
+    /// Extracts all normalized HH:mm trigger times from both scenario.ScheduleTime and any trigger_schedule nodes.
+    /// </summary>
+    public static List<string> ExtractScheduleTimes(AutomationScenario sc)
+    {
+        var times = new HashSet<string>(StringComparer.Ordinal);
+        var top = NormalizeTimeHhMm(sc.ScheduleTime);
+        if (top != null) times.Add(top);
+
+        var graph = DeserializeGraph(sc.FlowGraphJson);
+        if (graph != null)
+        {
+            foreach (var n in graph.Nodes.Where(x => x.Type.Equals("trigger_schedule", StringComparison.OrdinalIgnoreCase)))
+            {
+                var t = NormalizeTimeHhMm(GetString(n.Config, "time"));
+                if (t != null) times.Add(t);
+            }
+        }
+        return times.ToList();
     }
 
     public static FlowGraphDto? DeserializeGraph(string? json)

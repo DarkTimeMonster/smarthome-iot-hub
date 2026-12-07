@@ -51,6 +51,9 @@ public class AnalyticsReportService
     public async Task<EnergySummaryDto> GetEnergyAnalyticsAsync(int hours = 24, CancellationToken ct = default)
     {
         var since = DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, 168));
+        var settings = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        var tzOffset = TimeSpan.FromMinutes(settings?.TimeZoneOffsetMinutes ?? 120);
+
         var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().ToListAsync(ct);
         var metrics = await _db.EnergyMetrics
             .Include(m => m.Device).ThenInclude(d => d.Room)
@@ -58,45 +61,67 @@ public class AnalyticsReportService
             .Where(m => m.RecordedAt >= since)
             .ToListAsync(ct);
 
-        var currentTotalWatts = Math.Round(devices.Sum(d => d.CurrentPowerWatts), 1);
-        var totalKwh = Math.Round(metrics.Sum(m => m.ConsumedKwh), 3);
+        var currentTotalWatts = Math.Round(devices.Where(d => d.IsOnline && d.Status == DeviceStatus.On).Sum(d => d.CurrentPowerWatts), 1);
+        var totalKwh = Math.Round(metrics.Sum(m => m.ConsumedKwh), 4);
         const decimal tariffRubPerKwh = 5.40m;
         var dailyCost = Math.Round(totalKwh * tariffRubPerKwh, 2);
 
-        var byDevice = metrics
-            .GroupBy(m => new { m.DeviceId, m.Device.Name, m.Device.CurrentPowerWatts })
-            .Select(g =>
+        var metricsByDev = metrics
+            .GroupBy(m => m.DeviceId)
+            .ToDictionary(g => g.Key, g => Math.Round(g.Sum(x => x.ConsumedKwh), 4));
+
+        var byDevice = devices
+            .Where(d => metricsByDev.ContainsKey(d.Id) || d.CurrentPowerWatts > 0m)
+            .Select(d =>
             {
-                var kwh = Math.Round(g.Sum(x => x.ConsumedKwh), 3);
-                var share = totalKwh > 0 ? Math.Round(kwh / totalKwh * 100m, 1) : 0m;
-                return new EnergyByEntityDto(g.Key.DeviceId, g.Key.Name, g.Key.CurrentPowerWatts, kwh, share);
+                var kwh = metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m;
+                var liveWatts = (d.IsOnline && d.Status == DeviceStatus.On) ? d.CurrentPowerWatts : 0m;
+                var share = totalKwh > 0
+                    ? Math.Round(kwh / totalKwh * 100m, 1)
+                    : (currentTotalWatts > 0 ? Math.Round(liveWatts / currentTotalWatts * 100m, 1) : 0m);
+                return new EnergyByEntityDto(d.Id, d.Name, Math.Round(liveWatts, 1), kwh, share);
             })
             .OrderByDescending(x => x.TotalKwh)
+            .ThenByDescending(x => x.PowerWatts)
             .ToList();
 
-        var byRoom = metrics
-            .GroupBy(m => new { m.Device.RoomId, m.Device.Room.Name })
+        var byRoom = devices
+            .GroupBy(d => new { d.RoomId, RoomName = d.Room?.Name ?? "Без комнаты" })
             .Select(g =>
             {
-                var kwh = Math.Round(g.Sum(x => x.ConsumedKwh), 3);
-                var watts = Math.Round(devices.Where(d => d.RoomId == g.Key.RoomId).Sum(d => d.CurrentPowerWatts), 1);
-                var share = totalKwh > 0 ? Math.Round(kwh / totalKwh * 100m, 1) : 0m;
-                return new EnergyByEntityDto(g.Key.RoomId, g.Key.Name, watts, kwh, share);
+                var kwh = Math.Round(g.Sum(d => metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m), 4);
+                var watts = Math.Round(g.Where(d => d.IsOnline && d.Status == DeviceStatus.On).Sum(d => d.CurrentPowerWatts), 1);
+                var share = totalKwh > 0
+                    ? Math.Round(kwh / totalKwh * 100m, 1)
+                    : (currentTotalWatts > 0 ? Math.Round(watts / currentTotalWatts * 100m, 1) : 0m);
+                return new EnergyByEntityDto(g.Key.RoomId, g.Key.RoomName, watts, kwh, share);
             })
+            .Where(r => r.TotalKwh > 0m || r.PowerWatts > 0m)
             .OrderByDescending(x => x.TotalKwh)
+            .ThenByDescending(x => x.PowerWatts)
             .ToList();
 
+        // Average watts per device per hour (NOT sum of duplicate samples!), localized to user's timezone
         var hourly = metrics
-            .GroupBy(m => new DateTime(m.RecordedAt.Year, m.RecordedAt.Month, m.RecordedAt.Day, m.RecordedAt.Hour, 0, 0, DateTimeKind.Utc))
+            .GroupBy(m =>
+            {
+                var local = m.RecordedAt.ToOffset(tzOffset);
+                return new DateTime(local.Year, local.Month, local.Day, local.Hour, 0, 0);
+            })
             .OrderBy(g => g.Key)
-            .Select(g => new EnergyTimePointDto(
-                g.Key.ToLocalTime().ToString("HH:00"),
-                Math.Round(g.Sum(x => x.PowerWatts), 1),
-                Math.Round(g.Sum(x => x.ConsumedKwh), 3)))
+            .Select(g =>
+            {
+                var avgTotalWatts = Math.Round(
+                    g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1);
+                return new EnergyTimePointDto(
+                    g.Key.ToString("HH:00"),
+                    avgTotalWatts,
+                    Math.Round(g.Sum(x => x.ConsumedKwh), 4));
+            })
             .ToList();
 
         var recs = BuildRecommendations(devices, byDevice, currentTotalWatts);
-        return new EnergySummaryDto(currentTotalWatts, totalKwh, dailyCost, byDevice, byRoom, hourly, recs);
+        return new EnergySummaryDto(currentTotalWatts, Math.Round(totalKwh, 3), dailyCost, byDevice, byRoom, hourly, recs);
     }
 
     private static List<string> BuildRecommendations(

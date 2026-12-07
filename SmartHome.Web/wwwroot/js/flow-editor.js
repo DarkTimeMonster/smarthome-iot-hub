@@ -37,10 +37,42 @@ window.FlowEditor = (function () {
     traceByNode: {},
     activeEdgeIds: new Set(),
     lastTraceKey: null,
-    traceTimers: []
+    traceTimers: [],
+    isDirty: false,
+    tzLabel: ''
   };
 
   const els = {};
+
+  function defaultSoonTime(addMinutes = 2) {
+    const d = new Date(Date.now() + addMinutes * 60000);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function markDirty(dirty = true) {
+    state.isDirty = !!dirty;
+    if (els.saveBtn) {
+      els.saveBtn.textContent = state.isDirty ? '💾 Сохранить *' : '💾 Сохранить';
+    }
+  }
+
+  async function syncAndShowClock() {
+    const offsetMinutes = -new Date().getTimezoneOffset();
+    const utcSign = offsetMinutes >= 0 ? '+' : '';
+    const utcH = Math.round(offsetMinutes / 60);
+    state.tzLabel = `UTC${utcSign}${utcH}`;
+    try {
+      await SmartHome.api('/api/hub/timezone', { method: 'POST', body: { offsetMinutes } });
+    } catch { }
+    const updateClock = () => {
+      if (!els.clockPill) return;
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      els.clockPill.textContent = `⏰ ${hhmm} (${state.tzLabel})`;
+    };
+    updateClock();
+    setInterval(updateClock, 15000);
+  }
 
   async function init() {
     els.scenarioSelect = document.getElementById('nrScenarioSelect');
@@ -55,17 +87,20 @@ window.FlowEditor = (function () {
     els.traceSummary = document.getElementById('nrTraceSummary');
     els.enableToggle = document.getElementById('nrEnableToggle');
     els.zoomLabel = document.getElementById('nrZoomLabel');
+    els.saveBtn = document.getElementById('nrSaveBtn');
+    els.clockPill = document.getElementById('nrClockPill');
 
     renderPalette();
     bindCanvasEvents();
     bindToolbarEvents();
+    syncAndShowClock();
 
-    // Listen for live traces triggered via IoT simulator or background scheduler!
+    // Listen for live traces triggered via schedule or sensors — update dropdown WITHOUT wiping unsaved edits!
     SmartHome.on('scenarioTrace', (trace) => {
       if (state.current && trace.scenarioId === state.current.id) {
         animateTrace(trace);
       }
-      loadScenarios(state.current?.id);
+      refreshScenarioListKeepEditor(state.current?.id);
     });
 
     await loadCatalogs();
@@ -81,41 +116,85 @@ window.FlowEditor = (function () {
     state.sensors = sensors || [];
   }
 
+  function renderScenarioDropdown(activeId) {
+    const isDraft = state.current && !state.current.id;
+    let html = '';
+    if (isDraft) {
+      html += `<option value="" selected>✎ ${SmartHome.esc(state.current.name || 'Новый сценарий')} (черновик)</option>`;
+    }
+    if (!state.scenarios.length && !isDraft) {
+      html = '<option value="">Нет сохраненных сценариев</option>';
+    } else {
+      html += state.scenarios.map(s => {
+        const schedTag = s.scheduleTime ? ` • ⏰ ${SmartHome.esc(s.scheduleTime)}` : '';
+        return `<option value="${s.id}" ${!isDraft && Number(activeId) === s.id ? 'selected' : ''}>${s.isEnabled ? '●' : '○'} ${SmartHome.esc(s.name)}${schedTag} (${s.executionCount} зап.)</option>`;
+      }).join('');
+    }
+    els.scenarioSelect.innerHTML = html;
+  }
+
+  async function refreshScenarioListKeepEditor(activeId = null) {
+    try {
+      state.scenarios = await SmartHome.api('/api/scenarios');
+      const targetId = activeId ?? state.current?.id;
+      const fresh = state.scenarios.find(s => s.id === Number(targetId));
+      if (fresh && state.current && state.current.id === fresh.id) {
+        state.current.executionCount = fresh.executionCount;
+        state.current.lastStatus = fresh.lastStatus;
+        state.current.isEnabled = fresh.isEnabled;
+      }
+      renderScenarioDropdown(targetId);
+    } catch { }
+  }
+
+  function createDraftScenario(scheduled = false) {
+    const soon = defaultSoonTime(2);
+    const firstDev = state.devices[0] || null;
+    state.current = {
+      id: null,
+      name: scheduled ? `По времени (${soon})` : 'Новый сценарий',
+      description: scheduled ? 'Автоматическое выполнение по расписанию' : 'Пользовательский сценарий автоматизации',
+      triggerType: scheduled ? 'Schedule' : 'Manual',
+      scheduleTime: scheduled ? soon : null,
+      isEnabled: true,
+      executionCount: 0,
+      lastStatus: 'Черновик (нажмите Сохранить)'
+    };
+
+    const triggerNode = scheduled
+      ? { id: 'n1', type: 'trigger_schedule', label: 'По расписанию', x: 60, y: 120, config: { time: soon } }
+      : { id: 'n1', type: 'trigger_manual', label: 'Ручной запуск', x: 60, y: 120, config: {} };
+
+    const actionNode = firstDev
+      ? { id: 'n2', type: 'action_device', label: firstDev.name, x: 350, y: 120, config: { deviceId: firstDev.id, command: 'turn_on' } }
+      : { id: 'n2', type: 'action_notify', label: 'Уведомление', x: 350, y: 120, config: { title: 'Сценарий выполнен', message: 'Поток успешно отработал.', severity: 'Info' } };
+
+    state.graph = {
+      nodes: [triggerNode, actionNode],
+      edges: [{ id: 'e1', source: 'n1', sourcePort: 'out', target: 'n2' }]
+    };
+    state.selectedNodeId = scheduled ? 'n1' : null;
+    state.traceByNode = {};
+    state.activeEdgeIds = new Set();
+    if (els.enableToggle) els.enableToggle.checked = true;
+    markDirty(true);
+    renderScenarioDropdown(null);
+    fitView();
+    renderAll();
+  }
+
   async function loadScenarios(selectId = null) {
     state.scenarios = await SmartHome.api('/api/scenarios');
     if (!state.scenarios.length) {
-      els.scenarioSelect.innerHTML = '<option value="">Нет сохраненных сценариев — создайте новый</option>';
-      state.current = {
-        id: null,
-        name: 'Новый сценарий',
-        description: 'Соберите поток из узлов слева и нажмите «Сохранить»',
-        triggerType: 'Manual',
-        scheduleTime: null,
-        isEnabled: true,
-        executionCount: 0,
-        lastStatus: 'Черновик'
-      };
-      state.graph = {
-        nodes: [
-          { id: 'n1', type: 'trigger_manual', label: 'Ручной запуск', x: 80, y: 140, config: {} },
-          { id: 'n2', type: 'action_notify', label: 'Уведомление', x: 380, y: 140, config: { title: 'Сценарий выполнен', message: 'Поток успешно отработал.', severity: 'Info' } }
-        ],
-        edges: [{ id: 'e1', source: 'n1', sourcePort: 'out', target: 'n2' }]
-      };
-      fitView();
-      renderAll();
+      createDraftScenario(true);
       return;
     }
-
-    els.scenarioSelect.innerHTML = state.scenarios.map(s =>
-      `<option value="${s.id}">${s.isEnabled ? '●' : '○'} ${SmartHome.esc(s.name)} (${s.executionCount} зап.)</option>`
-    ).join('');
 
     const targetId = selectId || state.current?.id || state.scenarios[0]?.id;
     const found = state.scenarios.find(s => s.id === Number(targetId)) || state.scenarios[0];
     if (found) {
-      els.scenarioSelect.value = found.id;
       loadScenarioIntoEditor(found);
+      renderScenarioDropdown(found.id);
     }
   }
 
@@ -134,6 +213,7 @@ window.FlowEditor = (function () {
       state.graph = { nodes: [], edges: [] };
     }
     if (els.enableToggle) els.enableToggle.checked = !!sc.isEnabled;
+    markDirty(false);
     fitView();
     renderAll();
   }
@@ -188,6 +268,13 @@ window.FlowEditor = (function () {
     const def = NODE_DEFS[type];
     if (!def) return;
     const cfg = { ...def.defaults };
+    if (type === 'trigger_schedule') {
+      cfg.time = defaultSoonTime(2);
+      if (state.current) {
+        state.current.triggerType = 'Schedule';
+        state.current.scheduleTime = cfg.time;
+      }
+    }
     // Auto-select first matching device/sensor for convenience
     if ('sensorId' in cfg && !cfg.sensorId && state.sensors.length > 0) cfg.sensorId = state.sensors[0].id;
     if ('deviceId' in cfg && !cfg.deviceId && state.devices.length > 0) {
@@ -203,12 +290,13 @@ window.FlowEditor = (function () {
       id: 'n' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4),
       type,
       label: def.title,
-      x: Math.round(x / 20) * 20,
-      y: Math.round(y / 20) * 20,
+      x: Math.max(20, Math.round(x / 20) * 20),
+      y: Math.max(20, Math.round(y / 20) * 20),
       config: cfg
     };
     state.graph.nodes.push(node);
     state.selectedNodeId = node.id;
+    markDirty(true);
     renderAll();
   }
 
@@ -216,7 +304,23 @@ window.FlowEditor = (function () {
     state.graph.nodes = state.graph.nodes.filter(n => n.id !== nodeId);
     state.graph.edges = state.graph.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
     if (state.selectedNodeId === nodeId) state.selectedNodeId = null;
+    markDirty(true);
     renderAll();
+  }
+
+  function addEdgeBetween(sourceId, sourcePort, targetId) {
+    if (!sourceId || !targetId || sourceId === targetId) return false;
+    const exists = state.graph.edges.some(ed =>
+      ed.source === sourceId && ed.sourcePort === sourcePort && ed.target === targetId);
+    if (exists) return false;
+    state.graph.edges.push({
+      id: 'e' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4),
+      source: sourceId,
+      sourcePort: sourcePort || 'out',
+      target: targetId
+    });
+    markDirty(true);
+    return true;
   }
 
   function nodeSubtitle(node) {
@@ -319,9 +423,9 @@ window.FlowEditor = (function () {
         if (e.touches.length === 1) startNodeDrag(e.touches[0].clientX, e.touches[0].clientY, e);
       }, { passive: true });
 
-      // Start wire connection from output port
+      // Start wire connection from output port (mouse + touch)
       div.querySelectorAll('.nr-port[data-port-dir="out"]').forEach(port => {
-        port.addEventListener('mousedown', (e) => {
+        const startWire = (e) => {
           e.stopPropagation();
           const pt = getPortCoords(node.id, port.dataset.portName, 'out');
           state.connecting = {
@@ -332,30 +436,20 @@ window.FlowEditor = (function () {
             curX: pt.x,
             curY: pt.y
           };
-        });
+        };
+        port.addEventListener('mousedown', startWire);
+        port.addEventListener('touchstart', startWire, { passive: true });
       });
 
-      // Finish wire connection on input port
-      div.querySelectorAll('.nr-port[data-port-dir="in"]').forEach(port => {
-        port.addEventListener('mouseup', (e) => {
+      // Finish wire connection on input port (or anywhere on target node!)
+      div.addEventListener('mouseup', (e) => {
+        if (state.connecting && state.connecting.sourceId !== node.id && def.hasIn) {
           e.stopPropagation();
-          if (state.connecting && state.connecting.sourceId !== node.id) {
-            const exists = state.graph.edges.some(ed =>
-              ed.source === state.connecting.sourceId &&
-              ed.sourcePort === state.connecting.sourcePort &&
-              ed.target === node.id);
-            if (!exists) {
-              state.graph.edges.push({
-                id: 'e' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4),
-                source: state.connecting.sourceId,
-                sourcePort: state.connecting.sourcePort,
-                target: node.id
-              });
-            }
-          }
+          addEdgeBetween(state.connecting.sourceId, state.connecting.sourcePort, node.id);
           state.connecting = null;
           renderEdges();
-        });
+          if (state.selectedNodeId) renderInspector();
+        }
       });
 
       els.nodesLayer.appendChild(div);
@@ -404,8 +498,10 @@ window.FlowEditor = (function () {
       hit.addEventListener('click', (e) => {
         e.stopPropagation();
         state.graph.edges = state.graph.edges.filter(x => x.id !== edge.id);
+        markDirty(true);
         renderEdges();
-        SmartHome.toast('Связь удалена', 'Клик по проводу удаляет соединение', 'info');
+        if (state.selectedNodeId) renderInspector();
+        SmartHome.toast('Связь удалена', 'Не забудьте нажать «Сохранить»', 'info');
       });
 
       els.svg.appendChild(path);
@@ -444,8 +540,9 @@ window.FlowEditor = (function () {
           </select>
         </div>
         <div class="mb-3">
-          <label class="sh-label">Время расписания (HH:mm)</label>
-          <input id="scSchedInp" class="sh-input" placeholder="07:00" value="${SmartHome.esc(sc.scheduleTime || '')}" />
+          <label class="sh-label">Время расписания (локальное ${SmartHome.esc(state.tzLabel)})</label>
+          <input id="scSchedInp" type="time" class="sh-input" value="${SmartHome.esc(sc.scheduleTime || '')}" />
+          <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Синхронизировано с вашим часовым поясом. Оставьте пустым для ручного запуска.</div>
         </div>
         <div style="padding:10px;border-radius:10px;background:var(--surface-2);font-size:12px;color:var(--text-muted);">
           <div>Узлов в графе: <strong style="color:var(--text)">${state.graph.nodes.length}</strong></div>
@@ -454,14 +551,31 @@ window.FlowEditor = (function () {
           <div style="margin-top:4px;">Статус: <strong style="color:var(--text)">${SmartHome.esc(sc.lastStatus || 'Готов')}</strong></div>
         </div>
       `;
+      const syncScenarioProps = () => {
+        if (!state.current) return;
+        state.current.name = document.getElementById('scNameInp').value;
+        state.current.description = document.getElementById('scDescInp').value;
+        state.current.triggerType = document.getElementById('scTriggerInp').value;
+        const schedVal = document.getElementById('scSchedInp').value || null;
+        state.current.scheduleTime = schedVal;
+        if (schedVal && state.current.triggerType === 'Manual') {
+          state.current.triggerType = 'Schedule';
+          document.getElementById('scTriggerInp').value = 'Schedule';
+        }
+        // Keep any trigger_schedule node in sync with scenario scheduleTime!
+        if (schedVal) {
+          let touched = false;
+          state.graph.nodes.forEach(n => {
+            if (n.type === 'trigger_schedule') { n.config.time = schedVal; touched = true; }
+          });
+          if (touched) renderNodes();
+        }
+        markDirty(true);
+      };
       ['scNameInp', 'scDescInp', 'scTriggerInp', 'scSchedInp'].forEach(id => {
-        document.getElementById(id)?.addEventListener('input', () => {
-          if (!state.current) return;
-          state.current.name = document.getElementById('scNameInp').value;
-          state.current.description = document.getElementById('scDescInp').value;
-          state.current.triggerType = document.getElementById('scTriggerInp').value;
-          state.current.scheduleTime = document.getElementById('scSchedInp').value || null;
-        });
+        const el = document.getElementById(id);
+        el?.addEventListener('input', syncScenarioProps);
+        el?.addEventListener('change', syncScenarioProps);
       });
       return;
     }
@@ -488,7 +602,12 @@ window.FlowEditor = (function () {
     let fields = '';
     switch (node.type) {
       case 'trigger_schedule':
-        fields = `<div class="mb-3"><label class="sh-label">Время срабатывания (HH:mm)</label><input class="sh-input" data-cfg="time" value="${SmartHome.esc(c.time || '07:00')}" /></div>`;
+        fields = `
+          <div class="mb-3">
+            <label class="sh-label">Время срабатывания (${SmartHome.esc(state.tzLabel)})</label>
+            <input type="time" class="sh-input" data-cfg="time" value="${SmartHome.esc(c.time || defaultSoonTime(2))}" />
+            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Время автоматически привяжется к расписанию сценария.</div>
+          </div>`;
         break;
       case 'trigger_sensor':
       case 'cond_threshold':
@@ -499,8 +618,8 @@ window.FlowEditor = (function () {
         break;
       case 'cond_time_range':
         fields = `
-          <div class="mb-3"><label class="sh-label">Начало интервала (HH:mm)</label><input class="sh-input" data-cfg="from" value="${SmartHome.esc(c.from || '18:00')}" /></div>
-          <div class="mb-3"><label class="sh-label">Конец интервала (HH:mm)</label><input class="sh-input" data-cfg="to" value="${SmartHome.esc(c.to || '07:00')}" /></div>`;
+          <div class="mb-3"><label class="sh-label">Начало интервала</label><input type="time" class="sh-input" data-cfg="from" value="${SmartHome.esc(c.from || '18:00')}" /></div>
+          <div class="mb-3"><label class="sh-label">Конец интервала</label><input type="time" class="sh-input" data-cfg="to" value="${SmartHome.esc(c.to || '07:00')}" /></div>`;
         break;
       case 'logic_delay':
         fields = `<div class="mb-3"><label class="sh-label">Задержка (мс, до 2000)</label><input type="number" min="0" max="2000" class="sh-input" data-cfg="delayMs" data-num="1" value="${c.delayMs ?? 300}" /></div>`;
@@ -582,32 +701,96 @@ window.FlowEditor = (function () {
         fields = `<div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Этот узел не требует дополнительных параметров.</div>`;
     }
 
+    const outEdges = state.graph.edges.filter(e => e.source === node.id);
+    const targetCandidates = state.graph.nodes.filter(n => n.id !== node.id && (NODE_DEFS[n.type]?.hasIn !== false));
+    const portLabels = { out: 'Выход', true: 'ДА', false: 'НЕТ' };
+
     els.inspector.innerHTML = `
       <div class="mb-3">
         <label class="sh-label">Подпись узла</label>
         <input id="nodeLabelInp" class="sh-input" value="${SmartHome.esc(node.label)}" />
       </div>
       ${fields}
+      <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:10px;">
+        <div class="sh-label" style="margin-bottom:6px;">🔗 Связи (куда идёт сигнал)</div>
+        ${outEdges.length ? outEdges.map(ed => {
+          const tgt = state.graph.nodes.find(x => x.id === ed.target);
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:8px;background:var(--surface-2);font-size:12px;margin-bottom:5px;">
+            <span><strong>${portLabels[ed.sourcePort] || ed.sourcePort}</strong> → ${SmartHome.esc(tgt?.label || ed.target)}</span>
+            <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" style="padding:2px 6px;color:var(--danger);" data-del-edge="${ed.id}">✕</button>
+          </div>`;
+        }).join('') : '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px;">Пока нет исходящих связей.</div>'}
+        ${targetCandidates.length ? `
+          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;">
+            ${def.outs.length > 1 ? `<select id="nrQuickEdgePort" class="sh-select" style="width:72px;"><option value="true">ДА</option><option value="false">НЕТ</option></select>` : ''}
+            <select id="nrQuickEdgeTarget" class="sh-select" style="flex:1;min-width:120px;">
+              ${targetCandidates.map(t => `<option value="${t.id}">${SmartHome.esc(t.label)}</option>`).join('')}
+            </select>
+            <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" id="nrQuickEdgeAddBtn">+ Связь</button>
+          </div>` : ''}
+      </div>
       <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px;display:flex;justify-content:space-between;gap:8px;">
-        <button class="sh-btn sh-btn-sm" id="nrDeselectBtn">К сценарию</button>
+        <button class="sh-btn sh-btn-sm" id="nrDeselectBtn">← К сценарию</button>
         <button class="sh-btn sh-btn-danger sh-btn-sm" id="nrDeleteNodeBtn">Удалить узел</button>
       </div>
     `;
 
-    document.getElementById('nodeLabelInp')?.addEventListener('input', (e) => {
+    const refreshCardTextOnly = () => {
+      const cardEl = els.nodesLayer.querySelector(`.nr-node[data-node-id="${node.id}"]`);
+      if (cardEl) {
+        const tEl = cardEl.querySelector('.nr-node-title');
+        const sEl = cardEl.querySelector('.nr-node-sub');
+        if (tEl) tEl.textContent = node.label;
+        if (sEl) sEl.textContent = nodeSubtitle(node);
+      } else {
+        renderNodes();
+      }
+    };
+
+    const onLabelChange = (e) => {
       node.label = e.target.value;
-      renderNodes();
-    });
+      markDirty(true);
+      refreshCardTextOnly();
+    };
+    document.getElementById('nodeLabelInp')?.addEventListener('input', onLabelChange);
+    document.getElementById('nodeLabelInp')?.addEventListener('change', onLabelChange);
+
     els.inspector.querySelectorAll('[data-cfg]').forEach(inp => {
-      inp.addEventListener('input', () => {
+      const applyCfg = () => {
         const k = inp.dataset.cfg;
         let v = inp.value;
         if (inp.dataset.num) v = v === '' ? null : Number(v);
         if (inp.dataset.bool) v = (v === 'true');
         node.config[k] = v;
-        renderNodes();
+        if (node.type === 'trigger_schedule' && k === 'time' && v && state.current) {
+          state.current.triggerType = 'Schedule';
+          state.current.scheduleTime = v;
+        }
+        markDirty(true);
+        refreshCardTextOnly();
+      };
+      inp.addEventListener('input', applyCfg);
+      inp.addEventListener('change', applyCfg);
+    });
+
+    els.inspector.querySelectorAll('[data-del-edge]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.graph.edges = state.graph.edges.filter(e => e.id !== btn.dataset.delEdge);
+        markDirty(true);
+        renderEdges();
+        renderInspector();
       });
     });
+
+    document.getElementById('nrQuickEdgeAddBtn')?.addEventListener('click', () => {
+      const port = document.getElementById('nrQuickEdgePort')?.value || 'out';
+      const targetId = document.getElementById('nrQuickEdgeTarget')?.value;
+      if (addEdgeBetween(node.id, port, targetId)) {
+        renderEdges();
+        renderInspector();
+      }
+    });
+
     document.getElementById('nrDeselectBtn')?.addEventListener('click', () => {
       state.selectedNodeId = null;
       renderAll();
@@ -656,9 +839,32 @@ window.FlowEditor = (function () {
       }
     };
 
-    const handlePointerEnd = () => {
-      if (state.draggingNode) { state.draggingNode = null; renderEdges(); }
-      if (state.connecting) { state.connecting = null; renderEdges(); }
+    const handlePointerEnd = (e) => {
+      if (state.draggingNode) {
+        if (state.draggingNode.origX !== state.draggingNode.node.x || state.draggingNode.origY !== state.draggingNode.node.y) {
+          markDirty(true);
+        }
+        state.draggingNode = null;
+        renderEdges();
+      }
+      if (state.connecting) {
+        // Support touch-drop onto target node/port
+        const touch = e?.changedTouches?.[0];
+        if (touch) {
+          const hitEl = document.elementFromPoint(touch.clientX, touch.clientY);
+          const targetNodeEl = hitEl?.closest?.('.nr-node');
+          const targetId = targetNodeEl?.dataset?.nodeId;
+          if (targetId && targetId !== state.connecting.sourceId) {
+            const targetNode = state.graph.nodes.find(n => n.id === targetId);
+            if (targetNode && NODE_DEFS[targetNode.type]?.hasIn !== false) {
+              addEdgeBetween(state.connecting.sourceId, state.connecting.sourcePort, targetId);
+            }
+          }
+        }
+        state.connecting = null;
+        renderEdges();
+        if (state.selectedNodeId) renderInspector();
+      }
       state.panning = null;
     };
 
@@ -688,35 +894,26 @@ window.FlowEditor = (function () {
 
   function bindToolbarEvents() {
     els.scenarioSelect.addEventListener('change', () => {
+      if (!els.scenarioSelect.value) return;
+      if (state.isDirty && !confirm('Есть несохранённые изменения. Переключить сценарий без сохранения?')) {
+        renderScenarioDropdown(state.current?.id);
+        return;
+      }
       const sc = state.scenarios.find(s => s.id === Number(els.scenarioSelect.value));
-      if (sc) loadScenarioIntoEditor(sc);
+      if (sc) {
+        loadScenarioIntoEditor(sc);
+        renderScenarioDropdown(sc.id);
+      }
     });
 
     document.getElementById('nrNewBtn')?.addEventListener('click', () => {
-      state.current = {
-        id: null,
-        name: 'Новый сценарий',
-        description: 'Пользовательский визуальный сценарий автоматизации',
-        triggerType: 'Manual',
-        scheduleTime: null,
-        isEnabled: true,
-        executionCount: 0,
-        lastStatus: 'Черновик'
-      };
-      state.graph = {
-        nodes: [
-          { id: 'n1', type: 'trigger_manual', label: 'Ручной запуск', x: 80, y: 140, config: {} },
-          { id: 'n2', type: 'action_notify', label: 'Уведомление', x: 380, y: 140, config: { title: 'Новый сценарий', message: 'Поток успешно выполнен!', severity: 'Info' } }
-        ],
-        edges: [{ id: 'e1', source: 'n1', sourcePort: 'out', target: 'n2' }]
-      };
-      state.selectedNodeId = null;
-      state.traceByNode = {};
-      state.activeEdgeIds = new Set();
-      if (els.enableToggle) els.enableToggle.checked = true;
-      fitView();
-      renderAll();
-      SmartHome.toast('Создан черновик', 'Добавьте узлы, соедините порты и нажмите «Сохранить»', 'info');
+      createDraftScenario(false);
+      SmartHome.toast('Создан черновик', 'Настройте узлы и нажмите «Сохранить»', 'info');
+    });
+
+    document.getElementById('nrNewSchedBtn')?.addEventListener('click', () => {
+      createDraftScenario(true);
+      SmartHome.toast('Сценарий по времени', 'Укажите нужное время и действие устройства справа, затем нажмите «Сохранить»', 'info');
     });
 
     document.getElementById('nrSaveBtn')?.addEventListener('click', saveCurrentScenario);
@@ -727,15 +924,16 @@ window.FlowEditor = (function () {
     document.getElementById('nrFitBtn')?.addEventListener('click', () => { fitView(); applyTransform(); });
 
     els.enableToggle?.addEventListener('change', async () => {
-      if (!state.current?.id) return;
+      if (!state.current) return;
+      state.current.isEnabled = els.enableToggle.checked;
+      if (!state.current.id) { markDirty(true); return; }
       try {
         await SmartHome.api(`/api/scenarios/${state.current.id}/toggle`, {
           method: 'POST',
           body: { isEnabled: els.enableToggle.checked }
         });
-        state.current.isEnabled = els.enableToggle.checked;
         SmartHome.toast(state.current.isEnabled ? 'Сценарий включен' : 'Сценарий остановлен', state.current.name, 'success');
-        await loadScenarios(state.current.id);
+        await refreshScenarioListKeepEditor(state.current.id);
       } catch (e) {
         SmartHome.toast('Ошибка', e.message, 'danger');
       }
@@ -755,9 +953,17 @@ window.FlowEditor = (function () {
 
   async function saveCurrentScenario() {
     if (!state.current) return null;
+
+    // Ensure scheduleTime & triggerType reflect trigger_schedule node before sending
+    const schedNode = state.graph.nodes.find(n => n.type === 'trigger_schedule');
+    if (schedNode && schedNode.config?.time) {
+      state.current.triggerType = 'Schedule';
+      state.current.scheduleTime = schedNode.config.time;
+    }
+
     const payload = {
       id: state.current.id || null,
-      name: state.current.name || 'Без названия',
+      name: (state.current.name || '').trim() || 'Без названия',
       description: state.current.description || '',
       triggerType: state.current.triggerType || 'Manual',
       scheduleTime: state.current.scheduleTime || null,
@@ -766,8 +972,18 @@ window.FlowEditor = (function () {
     };
     try {
       const saved = await SmartHome.api('/api/scenarios', { method: 'POST', body: payload });
-      SmartHome.toast('Сценарий сохранен в PostgreSQL', `«${saved.name}» (${state.graph.nodes.length} узл., ${state.graph.edges.length} связ.)`, 'success');
-      await loadScenarios(saved.id);
+      state.current.id = saved.id;
+      state.current.name = saved.name;
+      state.current.description = saved.description;
+      state.current.triggerType = saved.triggerType;
+      state.current.scheduleTime = saved.scheduleTime;
+      state.current.isEnabled = saved.isEnabled;
+      state.current.lastStatus = saved.lastStatus;
+      markDirty(false);
+      await refreshScenarioListKeepEditor(saved.id);
+      renderInspector();
+      const schedInfo = saved.scheduleTime ? ` • ⏰ ${saved.scheduleTime} (${state.tzLabel})` : '';
+      SmartHome.toast('Сценарий сохранён', `«${saved.name}»${schedInfo}`, 'success');
       return saved;
     } catch (e) {
       SmartHome.toast('Ошибка сохранения', e.message, 'danger');
@@ -777,13 +993,17 @@ window.FlowEditor = (function () {
 
   async function runCurrentScenario() {
     // Save unsaved changes first so the engine executes the exact graph on screen
-    const saved = await saveCurrentScenario();
-    if (!saved) return;
+    let targetId = state.current?.id;
+    if (!targetId || state.isDirty) {
+      const saved = await saveCurrentScenario();
+      if (!saved) return;
+      targetId = saved.id;
+    }
     try {
-      const res = await SmartHome.api(`/api/scenarios/${saved.id}/run`, { method: 'POST' });
+      const res = await SmartHome.api(`/api/scenarios/${targetId}/run`, { method: 'POST' });
       animateTrace(res);
       await loadCatalogs();
-      await loadScenarios(saved.id);
+      await refreshScenarioListKeepEditor(targetId);
     } catch (e) {
       SmartHome.toast('Ошибка выполнения потока', e.message, 'danger');
     }

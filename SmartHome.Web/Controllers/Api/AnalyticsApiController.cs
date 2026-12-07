@@ -20,24 +20,29 @@ public class AnalyticsApiController : ControllerBase
     private readonly BackupService _backups;
     private readonly StorageAndHubService _hub;
     private readonly IMqttHubManager _mqtt;
+    private readonly DeviceService _devices;
 
     public AnalyticsApiController(
         AnalyticsReportService analytics,
         EventAndNotificationService events,
         BackupService backups,
         StorageAndHubService hub,
-        IMqttHubManager mqtt)
+        IMqttHubManager mqtt,
+        DeviceService devices)
     {
         _analytics = analytics;
         _events = events;
         _backups = backups;
         _hub = hub;
         _mqtt = mqtt;
+        _devices = devices;
     }
 
     [HttpGet("dashboard")]
-    public async Task<IActionResult> GetDashboard(CancellationToken ct)
+    public async Task<IActionResult> GetDashboard([FromQuery] bool sync = false, CancellationToken ct = default)
     {
+        if (sync)
+            await _devices.SyncTuyaDevicesLiveAsync(force: false, ct);
         var prefs = UserCookiePrefsHelper.Read(Request);
         var summary = await _analytics.GetDashboardSummaryAsync(
             User.GetUserRole(), prefs.LastNotifReadAt, prefs.SecurityAlertsOnly, ct);
@@ -45,8 +50,10 @@ public class AnalyticsApiController : ControllerBase
     }
 
     [HttpGet("energy")]
-    public async Task<IActionResult> GetEnergy([FromQuery] int? hours = null, CancellationToken ct = default)
+    public async Task<IActionResult> GetEnergy([FromQuery] int? hours = null, [FromQuery] bool sync = false, CancellationToken ct = default)
     {
+        if (sync)
+            await _devices.SyncTuyaDevicesLiveAsync(force: false, ct);
         var prefs = UserCookiePrefsHelper.Read(Request);
         var h = hours ?? prefs.EnergyPeriodHours;
         var data = await _analytics.GetEnergyAnalyticsAsync(h, ct);
@@ -162,6 +169,35 @@ public class AnalyticsApiController : ControllerBase
 
     [HttpGet("hub/mqtt-status")]
     public IActionResult GetMqttStatus() => Ok(_mqtt.GetStatus());
+
+    [HttpGet("hub/timezone")]
+    public async Task<IActionResult> GetTimezone(CancellationToken ct)
+    {
+        var offset = await _hub.GetTimeZoneOffsetMinutesAsync(ct);
+        var localNow = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(offset));
+        return Ok(new
+        {
+            offsetMinutes = offset,
+            utcLabel = $"UTC{(offset >= 0 ? "+" : "")}{offset / 60}",
+            currentLocalTime = localNow.ToString("HH:mm")
+        });
+    }
+
+    [HttpPost("hub/timezone")]
+    public async Task<IActionResult> SetTimezone([FromBody] TimezoneUpdateDto dto, CancellationToken ct)
+    {
+        var offset = await _hub.SetTimeZoneOffsetMinutesAsync(dto.OffsetMinutes, ct);
+        var localNow = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(offset));
+        return Ok(new
+        {
+            ok = true,
+            offsetMinutes = offset,
+            utcLabel = $"UTC{(offset >= 0 ? "+" : "")}{offset / 60}",
+            currentLocalTime = localNow.ToString("HH:mm")
+        });
+    }
+
+    public record TimezoneUpdateDto(int OffsetMinutes);
 
     /// <summary>
     /// Returns the server's real local LAN IPv4 addresses so a user on a PC without Bluetooth

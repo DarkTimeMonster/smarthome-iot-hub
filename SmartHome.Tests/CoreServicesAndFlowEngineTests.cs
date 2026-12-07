@@ -146,7 +146,17 @@ public class CoreServicesAndFlowEngineTests
         await using var db = await TestDbFactory.CreateCleanSeededAsync();
         var (events, _, devices, _, _, analytics, _, _, _, _) = CreateServices(db);
         var room = await devices.CreateRoomAsync(new RoomCreateDto("Кухня", 1), 1);
-        await devices.CreateDeviceAsync(new DeviceCreateUpdateDto("Розетка Shelly", room.Id, DeviceCategory.Outlet, false, false, 100m, "Shelly", "http://192.168.1.50"), 1);
+        var dev = await devices.CreateDeviceAsync(new DeviceCreateUpdateDto("Розетка Shelly", room.Id, DeviceCategory.Outlet, false, false, 100m, "Shelly", "http://192.168.1.50"), 1);
+
+        // Two samples of 40W in the same hour must average to 40W (NOT sum to 80W!)
+        var now = DateTimeOffset.UtcNow;
+        db.EnergyMetrics.AddRange(
+            new EnergyMetric { DeviceId = dev.Id, PowerWatts = 40m, ConsumedKwh = 0.01m, RecordedAt = now.AddMinutes(-2) },
+            new EnergyMetric { DeviceId = dev.Id, PowerWatts = 40m, ConsumedKwh = 0.01m, RecordedAt = now.AddMinutes(-1) });
+        await db.SaveChangesAsync();
+        var energySummary = await analytics.GetEnergyAnalyticsAsync(24);
+        Assert.Single(energySummary.HourlyDynamics);
+        Assert.Equal(40m, energySummary.HourlyDynamics[0].TotalWatts);
 
         var xlsxBytes = await analytics.ExportExcelReportAsync();
         using (var ms = new MemoryStream(xlsxBytes))
@@ -237,12 +247,18 @@ public class CoreServicesAndFlowEngineTests
         Assert.Equal("bfplug001", plug.DeviceId);
         Assert.Equal("Outlet", plug.SuggestedCategory);
         Assert.Equal("switch_1", plug.SwitchCode);
-        Assert.Equal(42.5m, plug.PowerWatts);
+        Assert.Equal(0m, plug.PowerWatts); // Plug is OFF (switch_1=false) so stale cur_power is clamped to 0 W!
 
         tuya.Configure(cfg);
         var cmdRes = await tuya.SendCommandAsync("bfplug001", "switch_1", "turn_on");
         Assert.True(cmdRes.Success);
+        Assert.Equal(true, cmdRes.ActualIsOn);
         Assert.Equal(42.5m, cmdRes.MeasuredPowerWatts);
+
+        var offRes = await tuya.SendCommandAsync("bfplug001", "switch_1", "turn_off");
+        Assert.True(offRes.Success);
+        Assert.Equal(false, offRes.ActualIsOn);
+        Assert.Equal(0m, offRes.MeasuredPowerWatts);
 
         Assert.Contains(httpHandler.CapturedRequests, r =>
             r.Method == HttpMethod.Post &&
