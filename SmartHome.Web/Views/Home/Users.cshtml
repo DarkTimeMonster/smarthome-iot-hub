@@ -204,7 +204,12 @@ async function saveUser() {
 }
 
 async function deleteUser(id, login) {
-  if (!confirm(`Удалить пользователя «${login}»?`)) return;
+  const ok = await SmartHome.confirm(`Удалить учётную запись пользователя «${login}»?`, {
+    title: 'Удаление пользователя',
+    confirmText: 'Удалить',
+    danger: true
+  });
+  if (!ok) return;
   try {
     await SmartHome.api(`/api/users/${id}`, { method: 'DELETE' });
     SmartHome.toast('Пользователь удален', login, 'warning');

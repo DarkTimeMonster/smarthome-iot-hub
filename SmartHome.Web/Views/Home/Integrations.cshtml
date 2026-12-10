@@ -81,8 +81,12 @@
         <h2 class="sh-card-title">🏠 Помещения и зоны дома (Areas)</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <input id="newRoomName" class="sh-input" style="width:190px;" placeholder="Название комнаты..." />
-            <input id="newRoomFloor" type="number" class="sh-input" style="width:85px;" value="1" title="Этаж" />
-            <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="addRoom()">+ Добавить зону</button>
+            <div class="sh-stepper" title="Этаж">
+                <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('newRoomFloor', -1, 0)" aria-label="Уменьшить этаж">−</button>
+                <input id="newRoomFloor" type="number" min="1" max="99" class="sh-input sh-stepper-input" style="width:42px;" value="1" title="Этаж" />
+                <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('newRoomFloor', 1, 0)" aria-label="Увеличить этаж">+</button>
+            </div>
+            <button class="sh-btn sh-btn-primary sh-btn-sm" onclick="addRoom()">Добавить комнату</button>
         </div>
     </div>
     <div id="roomsChips" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
@@ -233,7 +237,12 @@ async function addRoom() {
 }
 
 async function deleteRoom(id, name) {
-  if (!confirm(`Удалить помещение «${name}»?`)) return;
+  const ok = await SmartHome.confirm(`Удалить помещение «${name}»?`, {
+    title: 'Удаление помещения',
+    confirmText: 'Удалить',
+    danger: true
+  });
+  if (!ok) return;
   try {
     await SmartHome.api(`/api/rooms/${id}`, { method: 'DELETE' });
     SmartHome.toast('Помещение удалено', name, 'warning');

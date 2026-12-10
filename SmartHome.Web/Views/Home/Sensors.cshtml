@@ -45,6 +45,28 @@
     </div>
 </div>
 
+<!-- Beginner-Friendly 3-Step Guide for Regular Users -->
+<div class="sh-card mb-3" style="padding:14px 16px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="font-weight:700;font-size:14px;">💡 Как обычному пользователю работать с датчиками</div>
+        <a asp-controller="Home" asp-action="Scenarios" class="sh-btn sh-btn-sm">⚡ Открыть сценарии автоматизации</a>
+    </div>
+    <div class="sh-guide-steps" style="margin-bottom:0;">
+        <div class="sh-guide-step">
+            <div style="font-weight:700;margin-bottom:4px;"><span class="sh-guide-num">1</span>Подключите источник</div>
+            <div style="color:var(--text-muted);">Нажмите <strong>«Погода за окном»</strong> — данные по вашему городу придут сами через интернет без покупки датчиков, либо подключите Bluetooth / Wi-Fi прибор.</div>
+        </div>
+        <div class="sh-guide-step">
+            <div style="font-weight:700;margin-bottom:4px;"><span class="sh-guide-num">2</span>Задайте границы (пороги)</div>
+            <div style="color:var(--text-muted);">Укажите комфортные <strong>Мин / Макс</strong> (например, 18..27 °C). Если станет слишком холодно или жарко — сайт сразу покажет тревогу в уведомлениях.</div>
+        </div>
+        <div class="sh-guide-step">
+            <div style="font-weight:700;margin-bottom:4px;"><span class="sh-guide-num">3</span>Проверьте и автоматизируйте</div>
+            <div style="color:var(--text-muted);">Кнопка <strong>«Ввести»</strong> позволяет записать показание вручную для проверки тревог и графика, а в <strong>«Конструкторе потоков»</strong> датчик сам включит розетку или свет.</div>
+        </div>
+    </div>
+</div>
+
 <!-- Sensors Catalog -->
 <div class="sh-card">
     <div class="sh-card-header">
@@ -57,7 +79,7 @@
     <div class="sh-table-wrap">
         <table class="sh-table">
             <thead>
-                <tr><th>Датчик</th><th>Помещение</th><th>Источник</th><th>Текущее значение</th><th>Пороги</th><th>Статус</th><th>Обновлено</th><th>Действия</th></tr>
+                <tr><th>Датчик</th><th>Помещение</th><th>Источник</th><th>Текущее значение</th><th>Границы (Мин / Макс)</th><th>Статус</th><th>Обновлено</th><th>Действия</th></tr>
             </thead>
             <tbody id="sensorsTableBody"></tbody>
         </table>
@@ -85,16 +107,16 @@
                     <div>
                         <label class="sh-label">Выберите город</label>
                         <select id="wCity" class="sh-select" onchange="applyWeatherChoice()">
+                            <option value="46.84,29.64,Тирасполь">Тирасполь</option>
+                            <option value="46.83,29.47,Бендеры">Бендеры</option>
+                            <option value="47.01,28.86,Кишинёв">Кишинёв</option>
                             <option value="55.75,37.61,Москва">Москва</option>
                             <option value="59.93,30.31,Санкт-Петербург">Санкт-Петербург</option>
                             <option value="45.03,38.97,Краснодар">Краснодар</option>
                             <option value="47.23,39.72,Ростов-на-Дону">Ростов-на-Дону</option>
                             <option value="55.79,49.12,Казань">Казань</option>
                             <option value="56.83,60.60,Екатеринбург">Екатеринбург</option>
-                            <option value="55.00,82.93,Новосибирск">Новосибирск</option>
-                            <option value="56.32,44.00,Нижний Новгород">Нижний Новгород</option>
                             <option value="53.90,27.56,Минск">Минск</option>
-                            <option value="43.24,76.89,Алматы">Алматы</option>
                         </select>
                     </div>
                     <div>
@@ -105,7 +127,7 @@
                         </select>
                     </div>
                 </div>
-                <div style="font-size:12px;color:var(--text-muted);">Реальные данные берутся напрямую с открытого метеосервера Open-Meteo каждые 2 минуты — никаких ключей не нужно!</div>
+                <div style="font-size:12px;color:var(--text-muted);">Реальные данные обновляются автоматически каждые 2 минуты (Open-Meteo с автоматическим резервом MET Norway) — никаких ключей не нужно!</div>
             </div>
 
             <!-- Easy Bluetooth Sensor Panel -->
@@ -124,7 +146,7 @@
                     <label class="sh-label">Помещение</label>
                     <div style="display:flex;gap:6px;">
                         <select id="senRoom" class="sh-select"></select>
-                        <button type="button" class="sh-btn sh-btn-sm" onclick="toggleSenRoomBox()">+ Новая</button>
+                        <button type="button" class="sh-btn sh-btn-sm" onclick="toggleSenRoomBox()">Добавить комнату</button>
                     </div>
                 </div>
             </div>
@@ -137,9 +159,33 @@
                 </div>
             </div>
 
+            <!-- Everyday User Comfort Thresholds (visible without opening advanced settings!) -->
+            <div style="padding:11px 13px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:12px;">
+                <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">🔔 Границы уведомлений (необязательно)</div>
+                <div class="sh-grid-2 mb-2">
+                    <div>
+                        <label class="sh-label">Уведомить, если меньше (Мин)</label>
+                        <div class="sh-stepper sh-stepper-lg" style="width:100%;">
+                            <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('senMin', -1, 1)" aria-label="Уменьшить минимум">−</button>
+                            <input id="senMin" type="number" step="0.5" class="sh-input sh-stepper-input" placeholder="напр. 18" />
+                            <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('senMin', 1, 1)" aria-label="Увеличить минимум">+</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="sh-label">Уведомить, если больше (Макс)</label>
+                        <div class="sh-stepper sh-stepper-lg" style="width:100%;">
+                            <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('senMax', -1, 1)" aria-label="Уменьшить максимум">−</button>
+                            <input id="senMax" type="number" step="0.5" class="sh-input sh-stepper-input" placeholder="напр. 27" />
+                            <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('senMax', 1, 1)" aria-label="Увеличить максимум">+</button>
+                        </div>
+                    </div>
+                </div>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--text-muted);"><input type="checkbox" id="senSec" /> Охранный датчик (поднимать тревогу при срабатывании в режиме охраны)</label>
+            </div>
+
             <!-- Advanced Protocol Fields (shown automatically in 'advanced' mode or expandable) -->
             <details id="senAdvDetails" style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface-2);margin-bottom:12px;">
-                <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--text-muted);">⚙️ Технические параметры (протокол, URL/MQTT, пороги)</summary>
+                <summary style="cursor:pointer;font-weight:600;font-size:12.5px;color:var(--text-muted);">⚙️ Технические параметры (протокол, URL / MQTT-топик)</summary>
                 <div style="margin-top:12px;">
                     <div class="sh-grid-3 mb-2">
                         <div>
@@ -157,9 +203,9 @@
                         <div>
                             <label class="sh-label">Источник</label>
                             <select id="senProto" class="sh-select" onchange="updateSensorSourceFields()">
-                                <option value="HttpPoll">HTTP JSON Опрос</option>
-                                <option value="MQTT">MQTT Топик</option>
-                                <option value="Webhook">Push Webhook (ESP32)</option>
+                                <option value="HttpPoll">Интернет / HTTP JSON</option>
+                                <option value="MQTT">Умный дом (MQTT)</option>
+                                <option value="Webhook">Wi-Fi / ESP32 (Webhook)</option>
                             </select>
                         </div>
                         <div><label class="sh-label">Ед. изм.</label><input id="senUnit" class="sh-input" placeholder="°C / %" /></div>
@@ -179,18 +225,40 @@
                             <span id="senHttpTestRes" style="font-size:12px;color:var(--text-muted);"></span>
                         </div>
                     </div>
-
-                    <div class="sh-grid-2 mb-2">
-                        <div><label class="sh-label">Мин. порог тревоги</label><input id="senMin" type="number" step="0.1" class="sh-input" placeholder="Не задан" /></div>
-                        <div><label class="sh-label">Макс. порог тревоги</label><input id="senMax" type="number" step="0.1" class="sh-input" placeholder="Не задан" /></div>
-                    </div>
-                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;"><input type="checkbox" id="senSec" /> Охранный датчик (тревога в режиме охраны)</label>
                 </div>
             </details>
         </div>
         <div class="sh-modal-footer">
             <button class="sh-btn" onclick="closeSensorModal()">Отмена</button>
             <button class="sh-btn sh-btn-primary" onclick="saveSensor()">Подключить датчик</button>
+        </div>
+    </div>
+</div>
+
+<!-- Manual / Test Sensor Reading Modal for Regular Users -->
+<div class="sh-modal-backdrop" id="manualReadingModal">
+    <div class="sh-modal" style="max-width:440px;">
+        <div class="sh-modal-header">
+            <strong id="mrTitle">Ввести показание датчика</strong>
+            <button class="sh-btn sh-btn-sm sh-btn-ghost" onclick="closeManualReadingModal()">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <input type="hidden" id="mrSensorId" />
+            <input type="hidden" id="mrApiKey" />
+            <p style="font-size:12.5px;color:var(--text-muted);margin-top:0;">
+                Можно вручную записать показание с обычного термометра или проверить, как сработают уведомления и сценарии при выходе за заданные пороги.
+            </p>
+            <label class="sh-label" id="mrValueLabel">Значение</label>
+            <div class="sh-stepper sh-stepper-lg mb-2" style="width:100%;">
+                <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('mrValueInp', -0.5, 1)" aria-label="Уменьшить значение">−</button>
+                <input id="mrValueInp" type="number" step="0.5" class="sh-input sh-stepper-input" value="22.0" />
+                <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('mrValueInp', 0.5, 1)" aria-label="Увеличить значение">+</button>
+            </div>
+            <div id="mrBoundsHint" style="font-size:12px;color:var(--text-muted);"></div>
+        </div>
+        <div class="sh-modal-footer">
+            <button class="sh-btn" onclick="closeManualReadingModal()">Отмена</button>
+            <button class="sh-btn sh-btn-primary" onclick="submitManualReading()">Записать показание</button>
         </div>
     </div>
 </div>
@@ -287,22 +355,31 @@ async function loadSensors(initSelects = false) {
   if (prevChartId && sensorsList.some(s => String(s.id) === prevChartId)) cSel.value = prevChartId;
   if (initSelects) await loadSensorChart();
 
-  document.getElementById('sensorsTableBody').innerHTML = sensorsList.map(s => `
+  document.getElementById('sensorsTableBody').innerHTML = sensorsList.map(s => {
+    const hasBounds = s.minThreshold !== null && s.minThreshold !== undefined || s.maxThreshold !== null && s.maxThreshold !== undefined;
+    const boundsCell = hasBounds
+      ? `<span>${s.minThreshold ?? '—'} .. ${s.maxThreshold ?? '—'} ${SmartHome.esc(s.unit)}</span>`
+      : (canManage
+          ? `<button class="sh-btn sh-btn-sm" onclick="editSensor(${s.id})" title="Задать границы уведомлений">Задать пороги</button>`
+          : '<span style="color:var(--text-muted);">Не заданы</span>');
+    return `
     <tr>
       <td><strong>${SmartHome.esc(s.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${SmartHome.sensorTypeRu(s.type)}</div></td>
       <td>${SmartHome.esc(s.roomName)}</td>
-      <td><span class="sh-pill sh-pill-accent">${SmartHome.esc(s.sourceProtocol)}</span></td>
+      <td><span class="sh-pill sh-pill-accent" title="${SmartHome.esc(s.sourceProtocol)}">${SmartHome.esc(SmartHome.sourceProtoRu(s.sourceProtocol))}</span></td>
       <td><strong>${s.isOnline ? `${s.currentValue} ${SmartHome.esc(s.unit)}` : '—'}</strong></td>
-      <td style="color:var(--text-muted);">${s.minThreshold ?? '—'} .. ${s.maxThreshold ?? '—'}</td>
+      <td style="color:var(--text-muted);">${boundsCell}</td>
       <td><span class="sh-pill ${!s.isOnline ? 'sh-pill-warning' : (s.isTriggered ? 'sh-pill-danger' : 'sh-pill-success')}">${!s.isOnline ? 'Ожидание' : (s.isTriggered ? 'Отклонение' : 'Норма')}</span></td>
       <td style="font-size:12px;color:var(--text-muted);">${SmartHome.fmtTime(s.lastUpdatedAt)}</td>
       <td style="display:flex;gap:5px;flex-wrap:wrap;">
-        ${s.sourceProtocol === 'HttpPoll' ? `<button class="sh-btn sh-btn-sm" onclick="pollNow(${s.id})">↻ Обновить</button>` : ''}
-        ${canManage && s.apiKey ? `<button class="sh-btn sh-btn-sm" onclick="showSnippet(${s.id})">API</button>` : ''}
-        ${canManage ? `<button class="sh-btn sh-btn-sm" onclick="editSensor(${s.id})">Настр.</button>` : ''}
-        ${canManage ? `<button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteSensor(${s.id}, '${SmartHome.esc(s.name)}')">✕</button>` : ''}
+        ${s.sourceProtocol === 'HttpPoll' ? `<button class="sh-btn sh-btn-sm" onclick="pollNow(${s.id})" title="Получить свежие данные сейчас">↻ Обновить</button>` : ''}
+        ${canManage && s.apiKey ? `<button class="sh-btn sh-btn-sm" onclick="openManualReading(${s.id})" title="Ввести показание вручную или проверить пороги">✍️ Ввести</button>` : ''}
+        ${canManage ? `<button class="sh-btn sh-btn-sm" onclick="editSensor(${s.id})" title="Настроить границы уведомлений и параметры">Пороги</button>` : ''}
+        ${canManage && s.apiKey && s.sourceProtocol !== 'HttpPoll' ? `<button class="sh-btn sh-btn-sm" onclick="showSnippet(${s.id})" title="Ключ и пример кода для ESP32 / Webhook">Код API</button>` : ''}
+        ${canManage ? `<button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteSensor(${s.id}, '${SmartHome.esc(s.name)}')" title="Удалить датчик">✕</button>` : ''}
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 async function loadSensorChart() {
@@ -434,7 +511,7 @@ function editSensor(id) {
   document.getElementById('senModeTabs').style.display = 'none';
   document.getElementById('senTabWeather').style.display = 'none';
   document.getElementById('senTabBle').style.display = 'none';
-  document.getElementById('senAdvDetails').open = true;
+  document.getElementById('senAdvDetails').open = false;
   document.getElementById('senId').value = s.id;
   document.getElementById('senName').value = s.name;
   document.getElementById('senRoom').value = s.roomId;
@@ -542,8 +619,56 @@ async function saveSensor() {
   } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
 }
 
+function openManualReading(id) {
+  const s = sensorsList.find(x => x.id === id);
+  if (!s) return;
+  document.getElementById('mrSensorId').value = s.id;
+  document.getElementById('mrApiKey').value = s.apiKey || '';
+  document.getElementById('mrTitle').textContent = `Показание: ${s.name}`;
+  document.getElementById('mrValueLabel').textContent = `Значение (${s.unit || ''})`;
+  document.getElementById('mrValueInp').value = s.isOnline ? s.currentValue : (s.type === 'Humidity' ? 45 : 22);
+  document.getElementById('mrBoundsHint').textContent = (s.minThreshold != null || s.maxThreshold != null)
+    ? `Заданные границы нормы: ${s.minThreshold ?? '—'} .. ${s.maxThreshold ?? '—'} ${s.unit}`
+    : 'Границы нормы пока не заданы — вы можете указать их через кнопку «Пороги».';
+  document.getElementById('manualReadingModal').classList.add('open');
+}
+
+function closeManualReadingModal() {
+  document.getElementById('manualReadingModal').classList.remove('open');
+}
+
+async function submitManualReading() {
+  const apiKey = document.getElementById('mrApiKey').value;
+  const raw = String(document.getElementById('mrValueInp').value || '').replace(',', '.');
+  const val = Number(raw);
+  if (!apiKey || Number.isNaN(val)) {
+    SmartHome.toast('Некорректное значение', 'Введите число', 'warning');
+    return;
+  }
+  try {
+    const res = await SmartHome.api('/api/ingest/telemetry', {
+      method: 'POST',
+      headers: { 'X-Sensor-Key': apiKey },
+      body: { value: val }
+    });
+    closeManualReadingModal();
+    SmartHome.toast(
+      res.thresholdExceeded ? 'Порог превышен!' : 'Показание записано',
+      res.thresholdExceeded ? `Зафиксировано отклонение (${val})` : `Новое значение: ${val}`,
+      res.thresholdExceeded ? 'warning' : 'success'
+    );
+    await loadSensors(false);
+    await loadSensorChart();
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
+}
+
 async function deleteSensor(id, name) {
-  if (!confirm(`Удалить датчик «${name}»?`)) return;
+  const ok = await SmartHome.confirm(`Удалить датчик «${name}»? Вся история его показаний также будет удалена.`, {
+    title: 'Удаление датчика',
+    confirmText: 'Удалить',
+    danger: true
+  });
+  if (!ok) return;
   try {
     await SmartHome.api(`/api/sensors/${id}`, { method: 'DELETE' });
     SmartHome.toast('Датчик удален', name, 'warning');

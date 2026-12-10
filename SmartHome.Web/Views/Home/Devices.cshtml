@@ -37,7 +37,7 @@
         {
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
                 <input id="quickPageRoomName" class="sh-input" style="width:175px;" placeholder="Новая комната..." />
-                <button class="sh-btn sh-btn-sm sh-btn-primary" onclick="quickCreateRoomFromPage()">+ Комната</button>
+                <button class="sh-btn sh-btn-sm sh-btn-primary" onclick="quickCreateRoomFromPage()">Добавить комнату</button>
             </div>
         }
     </div>
@@ -1089,7 +1089,12 @@ async function saveDevice() {
 }
 
 async function deleteDevice(id, name) {
-  if (!confirm(`Удалить устройство «${name}»?`)) return;
+  const ok = await SmartHome.confirm(`Удалить устройство «${name}»? Это действие нельзя отменить.`, {
+    title: 'Удаление устройства',
+    confirmText: 'Удалить',
+    danger: true
+  });
+  if (!ok) return;
   try {
     await SmartHome.api(`/api/devices/${id}`, { method: 'DELETE' });
     SmartHome.toast('Удалено', name, 'warning');

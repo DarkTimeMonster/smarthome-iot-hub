@@ -50,7 +50,7 @@ public class CoreServicesAndFlowEngineTests
     public async Task RealDeviceDrivers_Shelly_Tasmota_ESPHome_And_JsonPath_Work()
     {
         await using var db = await TestDbFactory.CreateCleanSeededAsync();
-        var (_, _, devices, _, _, _, _, _, http, _) = CreateServices(db);
+        var (_, _, devices, _, _, _, _, gateway, http, _) = CreateServices(db);
         var room = await devices.CreateRoomAsync(new RoomCreateDto("Гостиная", 1), 1);
 
         // 1. Shelly Gen2 RPC
@@ -83,6 +83,26 @@ public class CoreServicesAndFlowEngineTests
         var sampleJson = "{\"current\":{\"temperature_2m\":18.6},\"AM2301\":{\"Humidity\":54.2}}";
         Assert.Equal(18.6m, RealDeviceGateway.ExtractNumericValue(sampleJson, "current.temperature_2m"));
         Assert.Equal(54.2m, RealDeviceGateway.ExtractNumericValue(sampleJson, "AM2301.Humidity"));
+
+        // 5. Open-Meteo HTTP 429 fallback to MET Norway
+        http.Responder = req =>
+        {
+            var u = req.RequestUri!.ToString();
+            if (u.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase))
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            if (u.Contains("api.met.no", StringComparison.OrdinalIgnoreCase))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"properties\":{\"timeseries\":[{\"data\":{\"instant\":{\"details\":{\"air_temperature\":7.4,\"relative_humidity\":68}}}}]}}", Encoding.UTF8, "application/json")
+                };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+        var (wOk, wVal, wMsg) = await gateway.PollHttpSensorAsync(
+            "https://api.open-meteo.com/v1/forecast?latitude=46.84&longitude=29.64&current=temperature_2m",
+            "current.temperature_2m");
+        Assert.True(wOk);
+        Assert.Equal(7.4m, wVal);
+        Assert.Contains("MET Norway", wMsg);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -22,6 +23,7 @@ public class RealDeviceGateway : IDeviceGateway
     private readonly HttpClient _http;
     private readonly IMqttHubManager _mqtt;
     private readonly ITuyaCloudClient? _tuya;
+    private readonly ConcurrentDictionary<string, (DateTimeOffset ExpiresUtc, decimal Value, string Source)> _weatherCache = new(StringComparer.OrdinalIgnoreCase);
 
     public RealDeviceGateway(IMqttHubManager mqtt, HttpClient? httpClient = null, ITuyaCloudClient? tuya = null)
     {
@@ -29,10 +31,10 @@ public class RealDeviceGateway : IDeviceGateway
         _tuya = tuya;
         _http = httpClient ?? new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(5)
+            Timeout = TimeSpan.FromSeconds(7)
         };
         if (!_http.DefaultRequestHeaders.UserAgent.Any())
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd("SmartHomeIoTHub/2.1");
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("SmartHomeIoTHub/2.1 (+https://github.com/DarkTimeMonster/smarthome-iot-hub)");
     }
 
     public async Task<DeviceCommandResult> SendCommandAsync(
@@ -180,27 +182,104 @@ public class RealDeviceGateway : IDeviceGateway
         if (string.IsNullOrWhiteSpace(url))
             return (false, null, "URL опроса не указан.");
 
+        var trimmedUrl = url.Trim();
+        var isOpenMeteo = trimmedUrl.Contains("api.open-meteo.com", StringComparison.OrdinalIgnoreCase);
+
+        if (isOpenMeteo && _weatherCache.TryGetValue(trimmedUrl, out var cached) && cached.ExpiresUtc > DateTimeOffset.UtcNow)
+            return (true, cached.Value, $"OK ({cached.Value}, {cached.Source})");
+
+        string? primaryErr = null;
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, url.Trim());
+            using var req = new HttpRequestMessage(HttpMethod.Get, trimmedUrl);
             if (!string.IsNullOrWhiteSpace(authHeader))
                 req.Headers.TryAddWithoutValidation("Authorization", authHeader.Trim());
 
             using var resp = await _http.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode)
-                return (false, null, $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
-
-            var extracted = ExtractNumericValue(body, jsonPath);
-            if (!extracted.HasValue)
-                return (false, null, $"Не удалось извлечь числовое значение по пути «{jsonPath ?? "(root)"}».");
-
-            return (true, extracted.Value, $"OK ({extracted.Value})");
+            if (resp.IsSuccessStatusCode)
+            {
+                var extracted = ExtractNumericValue(body, jsonPath);
+                if (extracted.HasValue)
+                {
+                    if (isOpenMeteo)
+                        _weatherCache[trimmedUrl] = (DateTimeOffset.UtcNow.AddSeconds(60), extracted.Value, "Open-Meteo");
+                    return (true, extracted.Value, $"OK ({extracted.Value})");
+                }
+                primaryErr = $"Не удалось извлечь числовое значение по пути «{jsonPath ?? "(root)"}».";
+            }
+            else
+            {
+                primaryErr = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+            }
         }
         catch (Exception ex)
         {
-            return (false, null, $"Ошибка опроса: {ex.Message}");
+            primaryErr = $"Ошибка опроса: {ex.Message}";
         }
+
+        // Resilient weather fallback for shared cloud IPs (e.g. Render receiving HTTP 429 from Open-Meteo)
+        if (isOpenMeteo)
+        {
+            var fb = await TryOpenMeteoFallbackAsync(trimmedUrl, jsonPath, ct);
+            if (fb.Ok && fb.Value.HasValue)
+            {
+                _weatherCache[trimmedUrl] = (DateTimeOffset.UtcNow.AddSeconds(60), fb.Value.Value, fb.Source);
+                return (true, fb.Value.Value, $"OK ({fb.Value.Value}, {fb.Source})");
+            }
+        }
+
+        return (false, null, primaryErr ?? "Ошибка опроса датчика.");
+    }
+
+    private async Task<(bool Ok, decimal? Value, string Source)> TryOpenMeteoFallbackAsync(
+        string openMeteoUrl, string? jsonPath, CancellationToken ct)
+    {
+        var latMatch = Regex.Match(openMeteoUrl, @"[?&]latitude=([\-0-9\.]+)", RegexOptions.IgnoreCase);
+        var lonMatch = Regex.Match(openMeteoUrl, @"[?&]longitude=([\-0-9\.]+)", RegexOptions.IgnoreCase);
+        if (!latMatch.Success || !lonMatch.Success) return (false, null, "");
+
+        var lat = latMatch.Groups[1].Value;
+        var lon = lonMatch.Groups[1].Value;
+        var isHumidity = openMeteoUrl.Contains("humidity", StringComparison.OrdinalIgnoreCase)
+            || (jsonPath?.Contains("humidity", StringComparison.OrdinalIgnoreCase) ?? false);
+
+        // Fallback #1: MET Norway (free, no API key, friendly to cloud IPs with proper User-Agent)
+        try
+        {
+            var metUrl = $"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lon}";
+            using var req = new HttpRequestMessage(HttpMethod.Get, metUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", "SmartHomeIoTHub/2.1 (+https://github.com/DarkTimeMonster/smarthome-iot-hub)");
+            using var resp = await _http.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                var metPath = isHumidity
+                    ? "properties.timeseries.0.data.instant.details.relative_humidity"
+                    : "properties.timeseries.0.data.instant.details.air_temperature";
+                var val = ExtractNumericValue(body, metPath);
+                if (val.HasValue) return (true, val.Value, "MET Norway");
+            }
+        }
+        catch { }
+
+        // Fallback #2: wttr.in JSON
+        try
+        {
+            var wttrUrl = $"https://wttr.in/{lat},{lon}?format=j1";
+            using var req = new HttpRequestMessage(HttpMethod.Get, wttrUrl);
+            using var resp = await _http.SendAsync(req, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                var wttrPath = isHumidity ? "current_condition.0.humidity" : "current_condition.0.temp_C";
+                var val = ExtractNumericValue(body, wttrPath);
+                if (val.HasValue) return (true, val.Value, "wttr.in");
+            }
+        }
+        catch { }
+
+        return (false, null, "");
     }
 
     /// <summary>

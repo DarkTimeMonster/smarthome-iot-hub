@@ -230,6 +230,26 @@ else
 <div class="sh-toast-stack" id="shToastStack"></div>
 }
 
+<!-- Universal In-App Confirm / Alert Dialog (replaces native browser confirm/alert) -->
+<div class="sh-modal-backdrop" id="shDialogModal" style="z-index:1150;">
+    <div class="sh-modal sh-dialog-modal" role="dialog" aria-modal="true" aria-labelledby="shDialogTitle">
+        <div class="sh-modal-header">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                <span class="sh-dialog-icon" id="shDialogIcon">?</span>
+                <strong id="shDialogTitle" style="font-size:15px;">Подтверждение</strong>
+            </div>
+            <button type="button" class="sh-btn sh-btn-sm sh-btn-ghost" id="shDialogCloseBtn" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="sh-modal-body">
+            <div id="shDialogMessage" style="font-size:13.5px;line-height:1.5;color:var(--text);"></div>
+        </div>
+        <div class="sh-modal-footer">
+            <button type="button" class="sh-btn" id="shDialogCancelBtn">Отмена</button>
+            <button type="button" class="sh-btn sh-btn-primary" id="shDialogOkBtn">ОК</button>
+        </div>
+    </div>
+</div>
+
 <script src="~/lib/signalr/signalr.min.js"></script>
 <script src="~/lib/chartjs/chart.umd.min.js"></script>
 <script src="~/js/smarthome.js" asp-append-version="true"></script>

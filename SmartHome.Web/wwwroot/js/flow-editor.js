@@ -893,13 +893,22 @@ window.FlowEditor = (function () {
   }
 
   function bindToolbarEvents() {
-    els.scenarioSelect.addEventListener('change', () => {
+    els.scenarioSelect.addEventListener('change', async () => {
       if (!els.scenarioSelect.value) return;
-      if (state.isDirty && !confirm('Есть несохранённые изменения. Переключить сценарий без сохранения?')) {
-        renderScenarioDropdown(state.current?.id);
-        return;
+      const targetId = Number(els.scenarioSelect.value);
+      if (state.isDirty) {
+        const ok = await SmartHome.confirm('Есть несохранённые изменения. Переключить сценарий без сохранения?', {
+          title: 'Несохранённые изменения',
+          confirmText: 'Переключить',
+          cancelText: 'Остаться',
+          warning: true
+        });
+        if (!ok) {
+          renderScenarioDropdown(state.current?.id);
+          return;
+        }
       }
-      const sc = state.scenarios.find(s => s.id === Number(els.scenarioSelect.value));
+      const sc = state.scenarios.find(s => s.id === targetId);
       if (sc) {
         loadScenarioIntoEditor(sc);
         renderScenarioDropdown(sc.id);
@@ -1011,7 +1020,12 @@ window.FlowEditor = (function () {
 
   async function deleteCurrentScenario() {
     if (!state.current?.id) return;
-    if (!confirm(`Удалить сценарий «${state.current.name}»?`)) return;
+    const ok = await SmartHome.confirm(`Удалить сценарий «${state.current.name}»?`, {
+      title: 'Удаление сценария',
+      confirmText: 'Удалить',
+      danger: true
+    });
+    if (!ok) return;
     try {
       await SmartHome.api(`/api/scenarios/${state.current.id}`, { method: 'DELETE' });
       SmartHome.toast('Сценарий удален', state.current.name, 'warning');

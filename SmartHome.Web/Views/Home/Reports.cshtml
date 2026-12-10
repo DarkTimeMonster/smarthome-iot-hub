@@ -158,7 +158,12 @@ async function createBackup() {
 }
 
 async function restoreBackup(fileName) {
-  if (!confirm(`Восстановить конфигурацию устройств и сценариев из «${fileName}»?`)) return;
+  const ok = await SmartHome.confirm(`Восстановить конфигурацию устройств и сценариев из резервной копии «${fileName}»?`, {
+    title: 'Восстановление из бэкапа',
+    confirmText: 'Восстановить',
+    warning: true
+  });
+  if (!ok) return;
   try {
     const res = await SmartHome.api('/api/backup/restore', { method: 'POST', body: { fileName } });
     SmartHome.toast('Восстановление выполнено', res.message, 'success');

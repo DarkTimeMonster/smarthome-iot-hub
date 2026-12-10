@@ -108,6 +108,107 @@ window.SmartHome = (function () {
     }, 4500);
   }
 
+  // In-app site modal confirm/alert (completely replaces native browser confirm/alert)
+  let activeDialogResolve = null;
+  function showDialog(message, opts = {}) {
+    return new Promise((resolve) => {
+      const modal = document.getElementById('shDialogModal');
+      if (!modal) { resolve(true); return; }
+
+      if (activeDialogResolve) {
+        const prev = activeDialogResolve;
+        activeDialogResolve = null;
+        prev(false);
+      }
+      activeDialogResolve = resolve;
+
+      const isAlert = !!opts.isAlert;
+      const isDanger = !!opts.danger;
+      const isWarning = !!opts.warning;
+
+      const titleEl = document.getElementById('shDialogTitle');
+      const msgEl = document.getElementById('shDialogMessage');
+      const iconEl = document.getElementById('shDialogIcon');
+      const okBtn = document.getElementById('shDialogOkBtn');
+      const cancelBtn = document.getElementById('shDialogCancelBtn');
+      const closeBtn = document.getElementById('shDialogCloseBtn');
+
+      titleEl.textContent = opts.title || (isAlert ? 'Уведомление' : 'Подтверждение действия');
+      msgEl.textContent = message || '';
+
+      iconEl.className = 'sh-dialog-icon' + (isDanger ? ' danger' : (isWarning ? ' warning' : ''));
+      iconEl.textContent = opts.icon || (isDanger ? '!' : (isWarning ? '⚠' : (isAlert ? 'i' : '?')));
+
+      okBtn.textContent = opts.confirmText || (isAlert ? 'Понятно' : (isDanger ? 'Удалить' : 'Подтвердить'));
+      okBtn.className = 'sh-btn ' + (isDanger ? 'sh-btn-danger' : 'sh-btn-primary');
+
+      cancelBtn.textContent = opts.cancelText || 'Отмена';
+      cancelBtn.style.display = isAlert ? 'none' : '';
+
+      const finish = (result) => {
+        modal.classList.remove('open');
+        document.removeEventListener('keydown', onKey);
+        modal.removeEventListener('click', onBackdrop);
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        closeBtn.onclick = null;
+        const r = activeDialogResolve;
+        activeDialogResolve = null;
+        if (r) r(result);
+      };
+
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        else if (e.key === 'Enter' && modal.classList.contains('open')) { e.preventDefault(); finish(true); }
+      };
+      const onBackdrop = (e) => {
+        if (e.target === modal) finish(false);
+      };
+
+      okBtn.onclick = () => finish(true);
+      cancelBtn.onclick = () => finish(false);
+      closeBtn.onclick = () => finish(false);
+      document.addEventListener('keydown', onKey);
+      modal.addEventListener('click', onBackdrop);
+
+      modal.classList.add('open');
+      setTimeout(() => okBtn.focus(), 30);
+    });
+  }
+
+  function confirmDialog(message, opts = {}) {
+    return showDialog(message, { ...opts, isAlert: false });
+  }
+
+  function alertDialog(message, opts = {}) {
+    return showDialog(message, { ...opts, isAlert: true });
+  }
+
+  function stepNumber(inputOrId, delta, decimals = null) {
+    const inp = typeof inputOrId === 'string' ? document.getElementById(inputOrId) : inputOrId;
+    if (!inp) return;
+    const min = inp.min !== '' ? Number(inp.min) : -Infinity;
+    const max = inp.max !== '' ? Number(inp.max) : Infinity;
+    const raw = String(inp.value ?? '').replace(',', '.');
+    const cur = raw === '' || Number.isNaN(Number(raw)) ? (Number.isFinite(min) ? min : 0) : Number(raw);
+    let next = Math.min(max, Math.max(min, cur + Number(delta)));
+    const dec = decimals !== null ? decimals : (String(delta).includes('.') ? String(delta).split('.')[1].length : 0);
+    next = Number(next.toFixed(dec));
+    inp.value = dec > 0 ? next.toFixed(dec) : String(next);
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function sourceProtoRu(proto) {
+    return ({
+      HttpPoll: '🌐 Интернет / Погода',
+      MQTT: '📡 Умный дом (MQTT)',
+      Webhook: '📶 Wi-Fi / ESP32',
+      BLE: '🔵 Bluetooth',
+      Bluetooth: '🔵 Bluetooth'
+    })[proto] || proto;
+  }
+
   function esc(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -342,9 +443,10 @@ window.SmartHome = (function () {
   });
 
   return {
-    api, toast, esc, fmtTime, fmtBytes, on, emit,
+    api, toast, confirm: confirmDialog, alert: alertDialog, stepNumber,
+    esc, fmtTime, fmtBytes, on, emit,
     getPrefs, savePrefs,
-    categoryRu, sensorTypeRu, roleRu, severityClass,
+    categoryRu, sensorTypeRu, sourceProtoRu, roleRu, severityClass,
     toggleTheme, refreshNotifications, markAllNotifsRead, refreshMqttPill,
     openPhoneQrModal, closePhoneQrModal, copyGlobalLanUrl, setMobileMenu
   };
