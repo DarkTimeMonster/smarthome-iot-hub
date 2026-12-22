@@ -115,19 +115,31 @@
                         </label>
 
                         <div id="tuyaQrDisplayWrap" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                            <div style="padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.11);border:1.5px solid rgba(239,68,68,0.5);margin-bottom:12px;font-size:12.5px;line-height:1.48;">
+                                <strong style="color:var(--danger);">⛔ НЕ сканируйте обычной камерой телефона!</strong>
+                                <div style="color:var(--text-muted);font-size:11.8px;margin:2px 0 5px;">
+                                    Обычная камера телефона не знает этот код и просто откроет «Заметки» с текстом <code>tuyaSmart--qrLogin...</code>
+                                </div>
+                                <strong style="color:var(--success);">✅ Как правильно:</strong>
+                                <span id="tuyaQrCorrectHow">откройте приложение <strong>Smart Life</strong> или <strong>Tuya Smart</strong> → вкладка <strong>«Я»</strong> → значок сканера <strong>[—]</strong> вверху справа (или <strong>«+» → Сканировать</strong>).</span>
+                            </div>
                             <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center;">
-                                <div class="sh-qr-box" id="tuyaQrSvgBox" style="width:190px;height:190px;padding:6px;background:#fff;border-radius:12px;display:flex;align-items:center;justify-content:center;"></div>
-                                <div style="flex:1;min-width:200px;font-size:12.5px;line-height:1.5;">
+                                <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+                                    <div class="sh-qr-box" id="tuyaQrSvgBox" style="width:190px;height:190px;padding:6px;background:#fff;border-radius:12px;display:flex;align-items:center;justify-content:center;"></div>
+                                    <span class="sh-pill sh-pill-accent" style="font-size:10.5px;">Сканер внутри Smart Life / Tuya</span>
+                                </div>
+                                <div style="flex:1;min-width:205px;font-size:12.5px;line-height:1.5;">
                                     <div id="tuyaQrStatus" style="font-weight:700;color:var(--accent);margin-bottom:6px;">⏳ Ожидание подтверждения в Smart Life...</div>
                                     <div id="tuyaQrModeHint" style="color:var(--text-muted);font-size:12px;margin-bottom:10px;">
-                                        После подтверждения в Smart Life устройства добавятся автоматически.
+                                        После подтверждения в приложении устройства добавятся автоматически.
                                     </div>
                                     <div id="tuyaQrMobileActions" style="display:none;flex-direction:column;gap:7px;margin-bottom:8px;">
-                                        <button type="button" class="sh-btn sh-btn-primary sh-btn-sm" style="justify-content:center;" onclick="downloadTuyaQrPng()">📥 Сохранить QR в галерею</button>
+                                        <button type="button" class="sh-btn sh-btn-primary sh-btn-sm" style="justify-content:center;" onclick="downloadTuyaQrPng()">📥 1. Сохранить QR в галерею</button>
                                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                            <button type="button" class="sh-btn sh-btn-sm" id="tuyaQrShareBtn" style="flex:1;justify-content:center;display:none;" onclick="shareTuyaQrPng()">📤 Поделиться QR</button>
-                                            <button type="button" class="sh-btn sh-btn-sm" style="flex:1;justify-content:center;" onclick="openSmartLifeApp()">📱 Открыть Smart Life</button>
+                                            <button type="button" class="sh-btn sh-btn-sm" style="flex:1;justify-content:center;" onclick="openTuyaMobileApp('smartlife')">📱 2. Smart Life</button>
+                                            <button type="button" class="sh-btn sh-btn-sm" style="flex:1;justify-content:center;" onclick="openTuyaMobileApp('tuya')">📱 2. Tuya Smart</button>
                                         </div>
+                                        <button type="button" class="sh-btn sh-btn-sm" id="tuyaQrShareBtn" style="justify-content:center;display:none;" onclick="shareTuyaQrPng()">📤 Поделиться QR-картинкой</button>
                                     </div>
                                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                         <button type="button" class="sh-btn sh-btn-sm" onclick="startTuyaQrLogin()">↻ Новый QR</button>
@@ -868,10 +880,19 @@ async function shareTuyaQrPng() {
   await downloadTuyaQrPng();
 }
 
-function openSmartLifeApp() {
-  window.location.href = 'smartlife://';
+function openTuyaMobileApp(kind = 'smartlife') {
+  const isAndroid = /Android/i.test(navigator.userAgent || '');
+  const isTuya = kind === 'tuya';
+  const label = isTuya ? 'Tuya Smart' : 'Smart Life';
+  if (isAndroid) {
+    const pkg = isTuya ? 'com.tuya.smart' : 'com.tuya.smartlife';
+    const scheme = isTuya ? 'tuyaSmart' : 'smartlife';
+    window.location.href = `intent://#Intent;scheme=${scheme};package=${pkg};end`;
+  } else {
+    window.location.href = isTuya ? 'tuyaSmart://' : 'smartlife://';
+  }
   setTimeout(() => {
-    SmartHome.toast('Откройте Smart Life', 'В Smart Life нажмите «+» → Сканировать → значок 🖼 (Галерея) и выберите сохранённый QR.', 'info');
+    SmartHome.toast(`В приложении ${label}`, 'Откройте вкладку «Я» → значок сканера [—] вверху справа → значок 🖼 (Галерея) и выберите сохранённый QR.', 'info');
   }, 1200);
 }
 
@@ -929,10 +950,16 @@ async function startTuyaQrLogin() {
       shareBtn.style.display = (mobile && typeof navigator.share === 'function') ? 'inline-flex' : 'none';
     }
 
+    const correctHow = document.getElementById('tuyaQrCorrectHow');
+    if (correctHow) {
+      correctHow.innerHTML = mobile
+        ? 'нажмите <strong>«📥 1. Сохранить QR в галерею»</strong> → откройте <strong>Smart Life / Tuya Smart</strong> → вкладка <strong>«Я»</strong> → значок сканера <strong>[—]</strong> вверху справа → значок <strong>🖼 (Галерея)</strong> → выберите картинку → <strong>«Подтвердить»</strong>.'
+        : 'откройте на телефоне приложение <strong>Smart Life</strong> или <strong>Tuya Smart</strong> → вкладка <strong>«Я»</strong> → значок сканера <strong>[—]</strong> вверху справа (или <strong>«+» → Сканировать</strong>) → наведите на этот QR → <strong>«Подтвердить»</strong>.';
+    }
     stEl.style.color = 'var(--accent)';
     stEl.textContent = mobile
-      ? '📱 Сохраните QR в галерею и выберите его в Smart Life'
-      : '⏳ Отсканируйте QR в Smart Life и нажмите «Подтвердить»...';
+      ? '📱 Сохраните QR в галерею и выберите его в сканере Smart Life / Tuya'
+      : '⏳ Отсканируйте QR внутри Smart Life / Tuya Smart и нажмите «Подтвердить»...';
     hintEl.textContent = mobile
       ? 'Нажмите «Сохранить QR в галерею» (или сделайте скриншот) → откройте Smart Life → «+» → Сканировать → значок 🖼 (Галерея) вверху справа → Подтвердить, затем вернитесь сюда.'
       : 'После подтверждения на телефоне сайт автоматически добавит ваши розетки и лампы.';
