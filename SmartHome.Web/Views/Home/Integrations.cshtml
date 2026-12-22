@@ -64,7 +64,7 @@
         <div>
             <h2 class="sh-card-title">☁️ Облако Tuya / Smart Life (розетки и лампы <code>TY</code>)</h2>
             <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
-                Работает напрямую из облака (в том числе с Render и с мобильного интернета) — управляет реальными Wi-Fi розетками и лампами Smart Life по официальному OpenAPI v1.0.
+                Подключается за 20 секунд по <strong>QR-коду Smart Life</strong> (как в Home Assistant — без ключей <code>iot.tuya.com</code>!) или через OpenAPI. Работает с Render и с мобильного интернета.
             </div>
         </div>
         <span id="tuyaIntBadge" class="sh-pill">Загрузка...</span>
@@ -149,16 +149,20 @@ async function loadIntegrations() {
   if (tuya) {
     const b = document.getElementById('tuyaIntBadge');
     const sum = document.getElementById('tuyaIntSummary');
-    if (tuya.isConfigured) {
+    if (tuya.sharingConnected) {
+      b.className = 'sh-pill sh-pill-success';
+      b.textContent = '✓ Smart Life QR';
+      sum.textContent = `Подключено по QR-коду Smart Life (${tuya.sharingEndpoint || 'Tuya Sharing'}) — ключи iot.tuya.com не требуются, токен продлевается автоматически.`;
+    } else if (tuya.isConfigured) {
       b.className = 'sh-pill sh-pill-success';
       b.textContent = tuya.configuredByEnv ? `✓ Сервер (Render Env • ${tuya.region})` : `✓ Подключено (${tuya.region})`;
       sum.textContent = tuya.configuredByEnv
-        ? 'Ключи заданы на сервере — в разделе «Устройства» поиск работает в 1 клик без ввода ключей.'
-        : 'Ключи сохранены на сервере — в разделе «Устройства» поиск работает в 1 клик без повторного ввода.';
+        ? 'Ключи заданы на сервере — в разделе «Устройства» поиск работает в 1 клик (также доступен QR-вход Smart Life).'
+        : 'Ключи сохранены на сервере — в разделе «Устройства» поиск работает в 1 клик.';
     } else {
       b.className = 'sh-pill';
       b.textContent = 'Не подключено';
-      sum.textContent = 'Задайте ключи 1 раз в Render (TUYA_CLIENT_ID / TUYA_CLIENT_SECRET / TUYA_USER_UID) или в разделе «Устройства».';
+      sum.textContent = 'Нажмите кнопку справа, чтобы подключить Smart Life по QR-коду (без ключей разработчика).';
     }
   }
 

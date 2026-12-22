@@ -287,4 +287,118 @@ public class CoreServicesAndFlowEngineTests
         Assert.All(seenAuthHeaders, h => Assert.True(h.HasSign));
         Assert.Contains(seenAuthHeaders, h => h.Url.Contains("/commands") && h.HasToken);
     }
+
+    [Fact]
+    public async Task TuyaSharingQrLogin_EncryptsAesGcm_DiscoversDevices_And_ControlsPlug()
+    {
+        // 1. Verify AES-128-GCM & HMAC-SHA256 helpers round-trip cleanly
+        var rid = "11111111-2222-3333-4444-555555555555";
+        var refreshTok = "rt_test_secret_999";
+        var hashKey = TuyaCloudClient.ComputeSharingHashKey(rid, refreshTok);
+        var secret16 = TuyaCloudClient.ComputeSharingSecret(rid, "", hashKey);
+        Assert.Equal(32, hashKey.Length);
+        Assert.Equal(16, secret16.Length);
+        var enc = TuyaCloudClient.AesGcmEncryptSharing("{\"homeId\":\"777\"}", secret16);
+        Assert.Equal("{\"homeId\":\"777\"}", TuyaCloudClient.AesGcmDecryptSharing(enc, secret16));
+
+        // 2. Full mocked Smart Life QR flow (no iot.tuya.com developer keys!)
+        var pollCount = 0;
+        var http = new TestHttpTransportHandler();
+        http.Responder = req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.Contains("/v1.0/m/life/home-assistant/qrcode/tokens?") && req.Method == HttpMethod.Post)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"success\":true,\"t\":1735000000000,\"result\":{\"qrcode\":\"EU_QR_999\"}}", Encoding.UTF8, "application/json")
+                };
+            }
+            if (url.Contains("/v1.0/m/life/home-assistant/qrcode/tokens/EU_QR_999"))
+            {
+                pollCount++;
+                if (pollCount == 1)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"success\":false,\"code\":2406,\"msg\":\"waiting\"}", Encoding.UTF8, "application/json")
+                    };
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"success\":true,\"t\":1735000005000,\"result\":{\"access_token\":\"at_qr_1\",\"refresh_token\":\"" + refreshTok + "\",\"expire_time\":7200,\"uid\":\"eu_user_1\",\"endpoint\":\"https://apigw.tuyaeu.com\"}}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+
+            // Authenticated Sharing API requests carry X-requestId, X-token, X-sign
+            Assert.True(req.Headers.Contains("X-appKey"));
+            Assert.True(req.Headers.Contains("X-requestId"));
+            Assert.True(req.Headers.Contains("X-sign"));
+            var reqRid = req.Headers.GetValues("X-requestId").First();
+            var hk = TuyaCloudClient.ComputeSharingHashKey(reqRid, refreshTok);
+            var sec = TuyaCloudClient.ComputeSharingSecret(reqRid, "", hk);
+
+            string EncryptResult(string json) =>
+                JsonSerializer.Serialize(new { success = true, t = 1735000010000L, result = TuyaCloudClient.AesGcmEncryptSharing(json, sec) });
+
+            if (url.Contains("/v1.0/m/life/users/homes"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(EncryptResult("[{\"ownerId\":\"777\",\"name\":\"Мой дом\"}]"), Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/m/life/ha/home/devices"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(EncryptResult("[{\"id\":\"bf11b390317ee528d7omht\",\"name\":\"PNI-WP800\",\"product_name\":\"Smart Plug\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":147},{\"code\":\"cur_voltage\",\"value\":2156},{\"code\":\"cur_current\",\"value\":178}]}]"), Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.1/m/thing/bf11b390317ee528d7omht/commands"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(EncryptResult("true"), Encoding.UTF8, "application/json")
+                };
+            if (url.Contains("/v1.0/m/life/ha/devices/detail"))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(EncryptResult("[{\"id\":\"bf11b390317ee528d7omht\",\"category\":\"cz\",\"online\":true,\"status\":[{\"code\":\"switch_1\",\"value\":true},{\"code\":\"cur_power\",\"value\":147},{\"code\":\"cur_voltage\",\"value\":2156},{\"code\":\"cur_current\",\"value\":178}]}]"), Encoding.UTF8, "application/json")
+                };
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        };
+
+        var tuya = new TuyaCloudClient(new HttpClient(http));
+        var start = await tuya.StartQrLoginAsync("ab12cd34");
+        Assert.True(start.Ok);
+        Assert.Equal("EU_QR_999", start.QrToken);
+        Assert.Equal("tuyaSmart--qrLogin?token=EU_QR_999", start.QrPayload);
+
+        var pollPending = await tuya.PollQrLoginAsync(start.QrToken!, "ab12cd34");
+        Assert.True(pollPending.Ok);
+        Assert.False(pollPending.Confirmed);
+        Assert.True(pollPending.Pending);
+
+        var pollDone = await tuya.PollQrLoginAsync(start.QrToken!, "ab12cd34");
+        Assert.True(pollDone.Ok);
+        Assert.True(pollDone.Confirmed);
+        Assert.NotNull(pollDone.Session);
+
+        tuya.ConfigureSharing(pollDone.Session);
+        Assert.True(tuya.IsReady);
+
+        var (ok, _, devs) = await tuya.DiscoverDevicesAsync();
+        Assert.True(ok);
+        var pni = Assert.Single(devs);
+        Assert.Equal("PNI-WP800", pni.Name);
+        Assert.Equal(14.7m, pni.PowerWatts);
+
+        var cmdOn = await tuya.SendCommandAsync(pni.DeviceId, "switch_1", "turn_on");
+        Assert.True(cmdOn.Success);
+        Assert.Equal(14.7m, cmdOn.MeasuredPowerWatts);
+        Assert.Equal(215.6m, cmdOn.MeasuredVoltageV);
+        Assert.Equal(178m, cmdOn.MeasuredCurrentMa);
+
+        var cmdOff = await tuya.SendCommandAsync(pni.DeviceId, "switch_1", "turn_off");
+        Assert.True(cmdOff.Success);
+        Assert.Equal(0m, cmdOff.MeasuredPowerWatts);
+        Assert.Equal(false, cmdOff.ActualIsOn);
+    }
 }

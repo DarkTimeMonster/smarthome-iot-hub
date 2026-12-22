@@ -61,39 +61,72 @@
                     Для Wi-Fi розеток и ламп (<code>TY</code> / Smart Life) выберите карточку <strong>«Tuya / Smart Life»</strong> — она работает прямо с телефона и с облачного сайта. Для локальных устройств дома — «Автопоиск в моем Wi-Fi».
                 </div>
 
-                <!-- Featured Card: 1-Click Smart Life / Tuya Device Discovery (ZERO API keys shown once configured!) -->
+                <!-- Featured Card: Smart Life / Tuya Device Discovery via QR (ZERO developer keys needed!) -->
                 <div class="sh-card sh-card-hover mb-3" style="cursor:pointer;background:linear-gradient(135deg, rgba(14,165,233,0.14), rgba(16,185,129,0.09));border:1px solid rgba(14,165,233,0.45);padding:15px;" onclick="toggleTuyaPanel()">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                         <div style="display:flex;align-items:center;gap:8px;">
-                            <span style="font-size:24px;">🔍</span>
-                            <span style="font-weight:700;font-size:15px;">Найти мои устройства (Smart Life / Tuya)</span>
+                            <span style="font-size:24px;">📷</span>
+                            <span style="font-weight:700;font-size:15px;">Подключить Smart Life / Tuya по QR-коду</span>
                         </div>
-                        <span class="sh-pill sh-pill-success" style="font-size:10.5px;">✓ В 1 клик с телефона</span>
+                        <span class="sh-pill sh-pill-success" style="font-size:10.5px;">✓ Без ключей и iot.tuya.com</span>
                     </div>
                     <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
-                        Автоматически найдёт ваши умные розетки и лампы (<code>TY</code>) из приложения Smart Life — без ввода IP и технических адресов.
+                        Как в Home Assistant: введите «Код пользователя» из Smart Life, отсканируйте QR телефоном — все ваши розетки и лампы (<code>TY</code>) появятся сами!
                     </div>
                 </div>
 
-                <!-- 1-Click Smart Life Discovery Panel (Server keys hidden inside collapsed owner section!) -->
+                <!-- Smart Life QR & Discovery Panel -->
                 <div id="tuyaCloudBox" style="display:none;margin-bottom:14px;padding:14px;border-radius:12px;background:var(--surface-2);border:1px solid rgba(14,165,233,0.35);">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-                        <strong style="font-size:14px;">☁️ Ваши устройства Smart Life / Tuya</strong>
-                        <span id="tuyaStatusPill" class="sh-pill" style="font-size:11px;">Проверка...</span>
+                        <strong style="font-size:14px;">☁️ Smart Life / Tuya</strong>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <span id="tuyaStatusPill" class="sh-pill" style="font-size:11px;">Проверка...</span>
+                            <button type="button" id="tuyaQrDisconnectBtn" class="sh-btn sh-btn-sm sh-btn-ghost" style="display:none;color:var(--danger);font-size:11.5px;" onclick="disconnectTuyaQr()">Отвязать QR</button>
+                        </div>
                     </div>
 
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+                    <!-- Primary Action Bar (when already connected via QR or Server Env) -->
+                    <div id="tuyaConnectedBar" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
                         <button type="button" class="sh-btn sh-btn-primary" style="flex:1;justify-content:center;" id="tuyaDiscoverBtn" onclick="discoverTuyaDevices()">🔍 Найти мои устройства</button>
+                        <button type="button" class="sh-btn sh-btn-sm" onclick="showTuyaQrBox(true)">📷 Новый QR-вход</button>
+                    </div>
+
+                    <!-- ZERO-KEY QR LOGIN BOX (Home Assistant protocol) -->
+                    <div id="tuyaQrSection" style="padding:12px;border-radius:11px;background:var(--surface);border:1px solid var(--border);margin-bottom:10px;">
+                        <div style="font-weight:700;font-size:13px;margin-bottom:6px;">📷 Вход через QR-код Smart Life (как в Home Assistant)</div>
+                        <div style="font-size:12px;color:var(--text-muted);line-height:1.5;margin-bottom:10px;">
+                            1. Откройте <strong>Smart Life</strong> на телефоне → <em>Я (Профиль) → ⚙ Настройки → Аккаунт и безопасность → Код пользователя</em>.<br/>
+                            2. Введите этот код ниже и нажмите <strong>«Показать QR-код»</strong>.<br/>
+                            3. В Smart Life нажмите <strong>«+» → Сканировать</strong>, наведите на QR и нажмите <strong>«Подтвердить»</strong>.
+                        </div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                            <input id="tuyaQrUserCode" class="sh-input" style="flex:1;min-width:170px;" placeholder="Код пользователя из Smart Life (User Code)" />
+                            <button type="button" class="sh-btn sh-btn-primary" id="tuyaQrStartBtn" onclick="startTuyaQrLogin()">📷 Показать QR-код</button>
+                        </div>
+
+                        <div id="tuyaQrDisplayWrap" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                            <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:center;">
+                                <div class="sh-qr-box" id="tuyaQrSvgBox" style="width:175px;height:175px;padding:8px;background:#fff;border-radius:12px;"></div>
+                                <div style="flex:1;min-width:190px;font-size:12.5px;line-height:1.5;">
+                                    <div id="tuyaQrStatus" style="font-weight:700;color:var(--accent);margin-bottom:6px;">⏳ Ожидание подтверждения в Smart Life...</div>
+                                    <div style="color:var(--text-muted);font-size:12px;margin-bottom:10px;">
+                                        После подтверждения на телефоне сайт автоматически получит список ваших розеток и ламп.
+                                    </div>
+                                    <button type="button" class="sh-btn sh-btn-sm" onclick="startTuyaQrLogin()">↻ Обновить QR-код</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="tuyaQrError" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--danger-soft);color:var(--danger);font-size:12px;"></div>
                     </div>
 
                     <div id="tuyaDevicesArea" style="margin-bottom:10px;"></div>
 
-                    <!-- Hidden by default once server is configured via Render Env or saved once -->
+                    <!-- Optional Legacy Fallback: Developer OpenAPI Keys (iot.tuya.com) -->
                     <details id="tuyaServerSetupDetails" style="border:1px solid var(--border);border-radius:10px;padding:9px 12px;background:var(--surface);">
-                        <summary style="cursor:pointer;font-weight:600;font-size:12px;color:var(--text-muted);">⚙️ Настройка сервера (1 раз для владельца сайта)</summary>
+                        <summary style="cursor:pointer;font-weight:600;font-size:12px;color:var(--text-muted);">⚙️ Запасной способ: ключи разработчика (iot.tuya.com)</summary>
                         <div style="margin-top:10px;">
                             <div id="tuyaServerHint" style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;line-height:1.45;">
-                                Владелец сайта указывает ключи проекта <code>iot.tuya.com</code> один раз здесь (или в Render → Environment: <code>TUYA_CLIENT_ID</code>, <code>TUYA_CLIENT_SECRET</code>, <code>TUYA_USER_UID</code>). После этого эти поля скрываются, и поиск работает в 1 клик.
+                                Необязательно при использовании QR-входа выше. Ключи проекта <code>iot.tuya.com</code> можно указать здесь или в Render → Environment (<code>TUYA_CLIENT_ID</code>, <code>TUYA_CLIENT_SECRET</code>, <code>TUYA_USER_UID</code>).
                             </div>
                             <div class="sh-grid-2 mb-2">
                                 <div>
@@ -595,41 +628,188 @@ function goStep2(expandAdvanced = false, hideAddressField = false) {
   renderDriverFields();
 }
 
-function closeDeviceModal() { document.getElementById('deviceModal').classList.remove('open'); }
+function closeDeviceModal() {
+  stopTuyaQrPolling();
+  document.getElementById('deviceModal').classList.remove('open');
+}
 
 let tuyaServerReady = false;
+let tuyaQrPollTimer = null;
+let tuyaQrActiveToken = null;
+let tuyaQrActiveUserCode = null;
+let tuyaQrPollAttempts = 0;
+
+function stopTuyaQrPolling() {
+  if (tuyaQrPollTimer) {
+    clearInterval(tuyaQrPollTimer);
+    tuyaQrPollTimer = null;
+  }
+}
+
+function showTuyaQrBox(show) {
+  const sec = document.getElementById('tuyaQrSection');
+  if (sec) sec.style.display = show ? 'block' : 'none';
+}
 
 async function toggleTuyaPanel(forceOpen = null) {
   const box = document.getElementById('tuyaCloudBox');
   const open = forceOpen !== null ? forceOpen : (box.style.display === 'none');
   box.style.display = open ? 'block' : 'none';
-  if (open) {
-    document.getElementById('phoneHelperBox').style.display = 'none';
-    const setupDetails = document.getElementById('tuyaServerSetupDetails');
-    const pill = document.getElementById('tuyaStatusPill');
-    try {
-      const st = await SmartHome.api('/api/tuya/settings');
-      tuyaServerReady = !!st.isConfigured;
-      document.getElementById('tuyaRegion').value = st.region || 'eu';
-      document.getElementById('tuyaClientId').value = st.clientId || '';
-      document.getElementById('tuyaUserUid').value = st.userUid || '';
-      const secEl = document.getElementById('tuyaClientSecret');
-      secEl.value = '';
-      secEl.placeholder = st.hasClientSecret ? 'Уже сохранён на сервере (оставьте пустым)' : 'Секретный ключ проекта';
-
-      if (st.isConfigured) {
-        pill.className = 'sh-pill sh-pill-success';
-        pill.textContent = st.configuredByEnv ? '✓ Готово (сервер)' : '✓ Готово';
-        setupDetails.open = false;
-        // Auto-discover immediately in 1 click when server is already configured!
-        await discoverTuyaDevices(false);
-      } else {
-        pill.className = 'sh-pill sh-pill-warning';
-        pill.textContent = 'Требуется настройка сервера';
-        setupDetails.open = true;
-      }
-    } catch { }
+  if (!open) {
+    stopTuyaQrPolling();
+    return;
   }
+  document.getElementById('phoneHelperBox').style.display = 'none';
+  const setupDetails = document.getElementById('tuyaServerSetupDetails');
+  const pill = document.getElementById('tuyaStatusPill');
+  const connBar = document.getElementById('tuyaConnectedBar');
+  const discBtn = document.getElementById('tuyaQrDisconnectBtn');
+  try {
+    const st = await SmartHome.api('/api/tuya/settings');
+    tuyaServerReady = !!st.isConfigured;
+    document.getElementById('tuyaRegion').value = st.region || 'eu';
+    document.getElementById('tuyaClientId').value = st.clientId || '';
+    document.getElementById('tuyaUserUid').value = st.userUid || '';
+    if (st.sharingUserCode) document.getElementById('tuyaQrUserCode').value = st.sharingUserCode;
+    const secEl = document.getElementById('tuyaClientSecret');
+    secEl.value = '';
+    secEl.placeholder = st.hasClientSecret ? 'Уже сохранён на сервере (оставьте пустым)' : 'Секретный ключ проекта';
+    setupDetails.open = false;
+
+    if (st.sharingConnected) {
+      pill.className = 'sh-pill sh-pill-success';
+      pill.textContent = '✓ Smart Life QR';
+      connBar.style.display = 'flex';
+      discBtn.style.display = 'inline-flex';
+      showTuyaQrBox(false);
+      await discoverTuyaDevices(false);
+    } else if (st.isConfigured) {
+      pill.className = 'sh-pill sh-pill-success';
+      pill.textContent = st.configuredByEnv ? '✓ Готово (сервер)' : '✓ Готово';
+      connBar.style.display = 'flex';
+      discBtn.style.display = 'none';
+      showTuyaQrBox(false);
+      await discoverTuyaDevices(false);
+    } else {
+      pill.className = 'sh-pill sh-pill-accent';
+      pill.textContent = 'Вход по QR';
+      connBar.style.display = 'none';
+      discBtn.style.display = 'none';
+      showTuyaQrBox(true);
+    }
+  } catch { }
+}
+
+async function startTuyaQrLogin() {
+  stopTuyaQrPolling();
+  const userCode = document.getElementById('tuyaQrUserCode').value.trim();
+  const errEl = document.getElementById('tuyaQrError');
+  const wrap = document.getElementById('tuyaQrDisplayWrap');
+  const svgBox = document.getElementById('tuyaQrSvgBox');
+  const stEl = document.getElementById('tuyaQrStatus');
+  const btn = document.getElementById('tuyaQrStartBtn');
+
+  errEl.style.display = 'none';
+  if (!userCode) {
+    errEl.textContent = 'Введите «Код пользователя» из Smart Life (Я → Настройки → Аккаунт и безопасность → Код пользователя).';
+    errEl.style.display = 'block';
+    document.getElementById('tuyaQrUserCode').focus();
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Создаю QR...';
+  try {
+    const res = await SmartHome.api('/api/tuya/qr/start', {
+      method: 'POST',
+      body: { userCode }
+    });
+    if (!res.ok || !res.qrToken || !res.qrSvg) {
+      errEl.textContent = res.message || 'Не удалось получить QR-код.';
+      errEl.style.display = 'block';
+      wrap.style.display = 'none';
+      return;
+    }
+
+    tuyaQrActiveToken = res.qrToken;
+    tuyaQrActiveUserCode = userCode;
+    tuyaQrPollAttempts = 0;
+    svgBox.innerHTML = res.qrSvg;
+    stEl.style.color = 'var(--accent)';
+    stEl.textContent = '⏳ Отсканируйте QR в Smart Life и нажмите «Подтвердить»...';
+    wrap.style.display = 'block';
+
+    tuyaQrPollTimer = setInterval(pollTuyaQrOnce, 2500);
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📷 Показать QR-код';
+  }
+}
+
+async function pollTuyaQrOnce() {
+  if (!tuyaQrActiveToken || !tuyaQrActiveUserCode) { stopTuyaQrPolling(); return; }
+  tuyaQrPollAttempts++;
+  const stEl = document.getElementById('tuyaQrStatus');
+  const errEl = document.getElementById('tuyaQrError');
+
+  if (tuyaQrPollAttempts > 72) {
+    stopTuyaQrPolling();
+    stEl.style.color = 'var(--warning)';
+    stEl.textContent = '⌛ Время действия QR истекло — нажмите «Обновить QR-код».';
+    return;
+  }
+
+  try {
+    const res = await SmartHome.api('/api/tuya/qr/poll', {
+      method: 'POST',
+      body: { qrToken: tuyaQrActiveToken, userCode: tuyaQrActiveUserCode }
+    });
+
+    if (res.confirmed) {
+      stopTuyaQrPolling();
+      tuyaServerReady = true;
+      document.getElementById('tuyaQrDisplayWrap').style.display = 'none';
+      showTuyaQrBox(false);
+      document.getElementById('tuyaConnectedBar').style.display = 'flex';
+      document.getElementById('tuyaQrDisconnectBtn').style.display = 'inline-flex';
+      const pill = document.getElementById('tuyaStatusPill');
+      pill.className = 'sh-pill sh-pill-success';
+      pill.textContent = '✓ Smart Life QR';
+
+      SmartHome.toast('Smart Life подключён!', res.message || 'Устройства загружены', 'success');
+      lastTuyaDevices = res.devices || [];
+      if (lastTuyaDevices.length) {
+        renderTuyaDiscoveredList(res.message || `Найдено устройств: ${lastTuyaDevices.length}`);
+      } else {
+        document.getElementById('tuyaDevicesArea').innerHTML =
+          `<div style="padding:10px 12px;border-radius:10px;background:var(--warning-soft);font-size:12.5px;">${SmartHome.esc(res.message || 'Вход выполнен, но устройств пока 0.')}</div>`;
+      }
+    } else if (!res.ok && !res.pending) {
+      stopTuyaQrPolling();
+      errEl.textContent = res.message || 'QR-код недействителен. Создайте новый.';
+      errEl.style.display = 'block';
+    }
+  } catch { }
+}
+
+async function disconnectTuyaQr() {
+  const ok = await SmartHome.confirm('Отвязать текущую QR-сессию Smart Life? Уже добавленные устройства останутся в списке, но для управления потребуется войти заново.', {
+    title: 'Отвязка Smart Life QR',
+    confirmText: 'Отвязать',
+    danger: true
+  });
+  if (!ok) return;
+  try {
+    await SmartHome.api('/api/tuya/qr/disconnect', { method: 'POST' });
+    stopTuyaQrPolling();
+    document.getElementById('tuyaDevicesArea').innerHTML = '';
+    document.getElementById('tuyaQrDisplayWrap').style.display = 'none';
+    SmartHome.toast('Smart Life QR отвязан', 'Можно подключить другой аккаунт по QR-коду', 'warning');
+    await toggleTuyaPanel(true);
+  } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
 }
 
 async function discoverTuyaDevices(sendFormOverrides = false) {
@@ -655,14 +835,17 @@ async function discoverTuyaDevices(sendFormOverrides = false) {
     });
     if (!res.ok) {
       area.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;line-height:1.45;">✕ ${SmartHome.esc(res.message)}</div>`;
-      setupDetails.open = true;
+      if (sendFormOverrides) setupDetails.open = true;
+      else showTuyaQrBox(true);
       return;
     }
     tuyaServerReady = true;
     setupDetails.open = false;
+    showTuyaQrBox(false);
+    document.getElementById('tuyaConnectedBar').style.display = 'flex';
     const pill = document.getElementById('tuyaStatusPill');
     pill.className = 'sh-pill sh-pill-success';
-    pill.textContent = '✓ Готово';
+    if (!pill.textContent.includes('QR')) pill.textContent = '✓ Готово';
 
     lastTuyaDevices = res.devices || [];
     if (!lastTuyaDevices.length) {

@@ -43,6 +43,27 @@ public record TuyaCloudConfig(
     string ClientSecret,
     string? UserUid = null);
 
+public record TuyaSharingSession(
+    string UserCode,
+    string Endpoint,
+    string AccessToken,
+    string RefreshToken,
+    string Uid,
+    DateTimeOffset ExpireAtUtc);
+
+public record TuyaQrStartResult(
+    bool Ok,
+    string? QrToken,
+    string? QrPayload,
+    string Message);
+
+public record TuyaQrPollResult(
+    bool Ok,
+    bool Confirmed,
+    bool Pending,
+    TuyaSharingSession? Session,
+    string Message);
+
 public record TuyaCloudDeviceDto(
     string DeviceId,
     string Name,
@@ -58,9 +79,14 @@ public record TuyaCloudDeviceDto(
 
 public interface ITuyaCloudClient
 {
+    bool IsReady { get; }
     void Configure(TuyaCloudConfig? config);
     TuyaCloudConfig? GetCurrentConfig();
-    Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> DiscoverDevicesAsync(TuyaCloudConfig config, CancellationToken ct = default);
+    void ConfigureSharing(TuyaSharingSession? session, Func<TuyaSharingSession, Task>? onSessionRefreshed = null);
+    TuyaSharingSession? GetSharingSession();
+    Task<TuyaQrStartResult> StartQrLoginAsync(string userCode, CancellationToken ct = default);
+    Task<TuyaQrPollResult> PollQrLoginAsync(string qrToken, string userCode, CancellationToken ct = default);
+    Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> DiscoverDevicesAsync(TuyaCloudConfig? config = null, CancellationToken ct = default);
     Task<DeviceCommandResult> SendCommandAsync(string tuyaDeviceId, string switchCode, string command, IDictionary<string, object?>? parameters = null, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
     Task<DeviceCommandResult> GetDeviceStatusAsync(string tuyaDeviceId, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);
     Task<(decimal? TodayKwh, decimal? TotalKwh)> GetDeviceEnergyStatsAsync(string tuyaDeviceId, int tzOffsetMinutes, TuyaCloudConfig? overrideConfig = null, CancellationToken ct = default);

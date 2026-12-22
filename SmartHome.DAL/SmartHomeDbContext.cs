@@ -170,6 +170,11 @@ public class SmartHomeDbContext : DbContext
             e.Property(x => x.TuyaClientId).HasMaxLength(120);
             e.Property(x => x.TuyaClientSecret).HasMaxLength(160);
             e.Property(x => x.TuyaUserUid).HasMaxLength(120);
+            e.Property(x => x.TuyaSharingUserCode).HasMaxLength(64);
+            e.Property(x => x.TuyaSharingEndpoint).HasMaxLength(120);
+            e.Property(x => x.TuyaSharingAccessToken).HasMaxLength(256);
+            e.Property(x => x.TuyaSharingRefreshToken).HasMaxLength(256);
+            e.Property(x => x.TuyaSharingUid).HasMaxLength(120);
             e.Property(x => x.CurrencyLabel).HasMaxLength(24);
         });
     }

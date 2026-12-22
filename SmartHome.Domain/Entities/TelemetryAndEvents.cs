@@ -62,6 +62,14 @@ public class HubSettings
     public string? TuyaClientSecret { get; set; }
     public string? TuyaUserUid { get; set; }
 
+    // Tuya / Smart Life QR Device Sharing session (Home Assistant protocol — ZERO iot.tuya.com developer keys needed!)
+    public string? TuyaSharingUserCode { get; set; }
+    public string? TuyaSharingEndpoint { get; set; }
+    public string? TuyaSharingAccessToken { get; set; }
+    public string? TuyaSharingRefreshToken { get; set; }
+    public string? TuyaSharingUid { get; set; }
+    public DateTimeOffset? TuyaSharingExpireAtUtc { get; set; }
+
     // Recorder retention policy to keep PostgreSQL compact
     public int ReadingsRetentionDays { get; set; } = 10;
     public int EventsRetentionDays { get; set; } = 30;

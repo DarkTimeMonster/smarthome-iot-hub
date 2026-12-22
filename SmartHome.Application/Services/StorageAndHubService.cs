@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using SmartHome.Application.DTOs;
 using SmartHome.DAL;
 using SmartHome.Domain.Entities;
@@ -18,17 +19,20 @@ public class StorageAndHubService
     private readonly IMqttHubManager _mqtt;
     private readonly EventAndNotificationService _events;
     private readonly ITuyaCloudClient? _tuya;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     public StorageAndHubService(
         SmartHomeDbContext db,
         IMqttHubManager mqtt,
         EventAndNotificationService events,
-        ITuyaCloudClient? tuya = null)
+        ITuyaCloudClient? tuya = null,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _db = db;
         _mqtt = mqtt;
         _events = events;
         _tuya = tuya;
+        _scopeFactory = scopeFactory;
     }
 
     public async Task<HubSettings> GetSettingsAsync(CancellationToken ct = default)
@@ -178,25 +182,70 @@ public class StorageAndHubService
         return (region, clientId, secret, uid, fromEnv);
     }
 
+    private static bool HasStoredSharing(HubSettings? s) =>
+        s != null &&
+        !string.IsNullOrWhiteSpace(s.TuyaSharingEndpoint) &&
+        !string.IsNullOrWhiteSpace(s.TuyaSharingAccessToken) &&
+        !string.IsNullOrWhiteSpace(s.TuyaSharingRefreshToken);
+
+    private Func<TuyaSharingSession, Task> BuildSharingPersistCallback() => async updated =>
+    {
+        if (_scopeFactory == null) return;
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SmartHomeDbContext>();
+            var row = await db.HubSettings.FirstOrDefaultAsync();
+            if (row == null) return;
+            row.TuyaSharingUserCode = updated.UserCode;
+            row.TuyaSharingEndpoint = updated.Endpoint;
+            row.TuyaSharingAccessToken = updated.AccessToken;
+            row.TuyaSharingRefreshToken = updated.RefreshToken;
+            row.TuyaSharingUid = updated.Uid;
+            row.TuyaSharingExpireAtUtc = updated.ExpireAtUtc;
+            row.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        catch { }
+    };
+
     public async Task<TuyaSettingsViewDto> GetTuyaSettingsAsync(CancellationToken ct = default)
     {
         var s = await GetSettingsAsync(ct);
         var (region, clientId, secret, uid, fromEnv) = ResolveTuyaCredentials(s);
-        var hasCreds = !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(secret);
+        var hasOpenApi = !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(secret);
+        var hasSharing = HasStoredSharing(s);
+        var authMode = hasSharing ? "qr" : (hasOpenApi ? "openapi" : "none");
         return new TuyaSettingsViewDto(
-            Enabled: hasCreds && (s.TuyaEnabled || fromEnv),
-            IsConfigured: hasCreds,
+            Enabled: hasSharing || (hasOpenApi && (s.TuyaEnabled || fromEnv)),
+            IsConfigured: hasSharing || hasOpenApi,
             ConfiguredByEnv: fromEnv,
             Region: region,
             ClientId: clientId ?? string.Empty,
             HasClientSecret: !string.IsNullOrWhiteSpace(secret),
-            UserUid: uid);
+            UserUid: uid,
+            SharingConnected: hasSharing,
+            SharingUserCode: s.TuyaSharingUserCode,
+            SharingEndpoint: s.TuyaSharingEndpoint,
+            AuthMode: authMode);
     }
 
     public async Task ConfigureTuyaFromDbAsync(CancellationToken ct = default)
     {
         if (_tuya == null) return;
         var s = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (HasStoredSharing(s))
+        {
+            _tuya.ConfigureSharing(new TuyaSharingSession(
+                s!.TuyaSharingUserCode ?? string.Empty,
+                s.TuyaSharingEndpoint!,
+                s.TuyaSharingAccessToken!,
+                s.TuyaSharingRefreshToken!,
+                s.TuyaSharingUid ?? string.Empty,
+                s.TuyaSharingExpireAtUtc ?? DateTimeOffset.UtcNow.AddHours(1)),
+                BuildSharingPersistCallback());
+        }
+
         var (region, clientId, secret, uid, fromEnv) = ResolveTuyaCredentials(s);
         if (!string.IsNullOrWhiteSpace(clientId) &&
             !string.IsNullOrWhiteSpace(secret) &&
@@ -204,6 +253,71 @@ public class StorageAndHubService
         {
             _tuya.Configure(new TuyaCloudConfig(region, clientId, secret, uid));
         }
+    }
+
+    public async Task<TuyaQrStartResult> StartTuyaQrLoginAsync(string userCode, CancellationToken ct = default)
+    {
+        if (_tuya == null)
+            return new TuyaQrStartResult(false, null, null, "Клиент Tuya не зарегистрирован на сервере.");
+        return await _tuya.StartQrLoginAsync(userCode, ct);
+    }
+
+    public async Task<(bool Ok, bool Confirmed, bool Pending, string Message, List<TuyaCloudDeviceDto> Devices, string? Endpoint)> PollTuyaQrLoginAsync(
+        string qrToken,
+        string userCode,
+        long? actorUserId,
+        CancellationToken ct = default)
+    {
+        if (_tuya == null)
+            return (false, false, false, "Клиент Tuya не зарегистрирован на сервере.", new(), null);
+
+        var poll = await _tuya.PollQrLoginAsync(qrToken, userCode, ct);
+        if (!poll.Ok || !poll.Confirmed || poll.Session == null)
+            return (poll.Ok, false, poll.Pending, poll.Message, new(), null);
+
+        var sess = poll.Session;
+        var s = await GetSettingsAsync(ct);
+        s.TuyaEnabled = true;
+        s.TuyaSharingUserCode = sess.UserCode;
+        s.TuyaSharingEndpoint = sess.Endpoint;
+        s.TuyaSharingAccessToken = sess.AccessToken;
+        s.TuyaSharingRefreshToken = sess.RefreshToken;
+        s.TuyaSharingUid = sess.Uid;
+        s.TuyaSharingExpireAtUtc = sess.ExpireAtUtc;
+        s.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        _tuya.ConfigureSharing(sess, BuildSharingPersistCallback());
+
+        await _events.LogEventAsync(EventType.UserAction, EventSeverity.Info,
+            "Подключён аккаунт Smart Life по QR-коду",
+            $"Шлюз: {sess.Endpoint} (без ключей iot.tuya.com).",
+            userId: actorUserId, ct: ct);
+
+        var (discOk, discMsg, devices) = await _tuya.DiscoverDevicesAsync(null, ct);
+        return (true, true, false, discOk ? discMsg : $"Вход выполнен! ({discMsg})", devices, sess.Endpoint);
+    }
+
+    public async Task<(bool Ok, string Message)> DisconnectTuyaQrAsync(long? actorUserId, CancellationToken ct = default)
+    {
+        var s = await GetSettingsAsync(ct);
+        s.TuyaSharingUserCode = null;
+        s.TuyaSharingEndpoint = null;
+        s.TuyaSharingAccessToken = null;
+        s.TuyaSharingRefreshToken = null;
+        s.TuyaSharingUid = null;
+        s.TuyaSharingExpireAtUtc = null;
+        s.UpdatedAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        _tuya?.ConfigureSharing(null);
+
+        await _events.LogEventAsync(EventType.UserAction, EventSeverity.Warning,
+            "Отвязана QR-сессия Smart Life",
+            "Токены Smart Life QR удалены из настроек хаба.",
+            userId: actorUserId, ct: ct);
+
+        return (true, "QR-сессия Smart Life отвязана.");
     }
 
     public async Task<(bool Ok, string Message, List<TuyaCloudDeviceDto> Devices)> SaveAndDiscoverTuyaAsync(
@@ -215,16 +329,34 @@ public class StorageAndHubService
             return (false, "Клиент Tuya Cloud не зарегистрирован на сервере.", new());
 
         var s = await GetSettingsAsync(ct);
+        var userSupplied = !string.IsNullOrWhiteSpace(dto?.ClientId) || !string.IsNullOrWhiteSpace(dto?.ClientSecret) || !string.IsNullOrWhiteSpace(dto?.UserUid);
+
+        // If no OpenAPI keys supplied and QR Sharing session is connected, discover directly via QR Sharing!
+        if (!userSupplied && HasStoredSharing(s))
+        {
+            if (_tuya.GetSharingSession() == null)
+                await ConfigureTuyaFromDbAsync(ct);
+
+            var (qOk, qMsg, qDevices) = await _tuya.DiscoverDevicesAsync(null, ct);
+            if (qOk)
+            {
+                await _events.LogEventAsync(EventType.UserAction, EventSeverity.Info,
+                    "Поиск устройств Smart Life (QR)",
+                    $"Найдено устройств: {qDevices.Count}.",
+                    userId: actorUserId, ct: ct);
+            }
+            return (qOk, qMsg, qDevices);
+        }
+
         var (region, clientId, secret, uid, _) = ResolveTuyaCredentials(s, dto);
 
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret))
-            return (false, "Интеграция Smart Life ещё не настроена на сервере. Раскройте блок «Настройка сервера» ниже или добавьте переменные TUYA_CLIENT_ID и TUYA_CLIENT_SECRET в Render.", new());
+            return (false, "Подключите Smart Life по QR-коду выше (без ключей разработчика) или укажите ключи iot.tuya.com в расширенной настройке.", new());
 
         var cfg = new TuyaCloudConfig(region, clientId, secret, uid);
         var (ok, message, devices) = await _tuya.DiscoverDevicesAsync(cfg, ct);
 
         // Persist user-entered credentials to PostgreSQL so they never have to be typed again
-        var userSupplied = !string.IsNullOrWhiteSpace(dto?.ClientId) || !string.IsNullOrWhiteSpace(dto?.ClientSecret) || !string.IsNullOrWhiteSpace(dto?.UserUid);
         if (userSupplied)
         {
             s.TuyaRegion = region;

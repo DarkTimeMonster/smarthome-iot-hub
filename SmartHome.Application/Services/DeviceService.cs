@@ -259,9 +259,8 @@ public class DeviceService
     /// </summary>
     public async Task<int> SyncTuyaDevicesLiveAsync(bool force = false, CancellationToken ct = default)
     {
-        if (_tuya == null) return 0;
+        if (_tuya == null || !_tuya.IsReady) return 0;
         var cfg = _tuya.GetCurrentConfig();
-        if (cfg == null) return 0;
 
         if (!force && (DateTimeOffset.UtcNow - _lastTuyaSyncUtc).TotalSeconds < 2)
             return 0;
@@ -292,7 +291,7 @@ public class DeviceService
 
             foreach (var dev in tuyaDevices)
             {
-                var st = await _tuya.GetDeviceStatusAsync(dev.EndpointAddress, cfg, ct);
+                var st = await _tuya.GetDeviceStatusAsync(dev.EndpointAddress, null, ct);
 
                 var prevOnline = dev.IsOnline;
                 var prevStatus = dev.Status;

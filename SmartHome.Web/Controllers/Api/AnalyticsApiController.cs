@@ -336,11 +336,47 @@ public class AnalyticsApiController : ControllerBase
         return Ok(res);
     }
 
-    // --- Real Tuya / Smart Life Cloud OpenAPI integration ---
+    // --- Real Tuya / Smart Life Cloud OpenAPI & QR Sharing integration ---
     [HttpGet("tuya/settings")]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> GetTuyaSettings(CancellationToken ct) =>
         Ok(await _hub.GetTuyaSettingsAsync(ct));
+
+    [HttpPost("tuya/qr/start")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> StartTuyaQr([FromBody] TuyaQrStartRequestDto dto, CancellationToken ct)
+    {
+        var res = await _hub.StartTuyaQrLoginAsync(dto?.UserCode ?? string.Empty, ct);
+        string? qrSvg = null;
+        if (res.Ok && !string.IsNullOrWhiteSpace(res.QrPayload))
+        {
+            using var gen = new QRCodeGenerator();
+            using var data = gen.CreateQrCode(res.QrPayload, QRCodeGenerator.ECCLevel.M);
+            using var svg = new SvgQRCode(data);
+            qrSvg = svg.GetGraphic(5, "#0f172a", "#ffffff", drawQuietZones: true);
+        }
+        return Ok(new { ok = res.Ok, qrToken = res.QrToken, qrPayload = res.QrPayload, qrSvg, message = res.Message });
+    }
+
+    [HttpPost("tuya/qr/poll")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> PollTuyaQr([FromBody] TuyaQrPollRequestDto dto, CancellationToken ct)
+    {
+        var (ok, confirmed, pending, message, devices, endpoint) = await _hub.PollTuyaQrLoginAsync(
+            dto?.QrToken ?? string.Empty,
+            dto?.UserCode ?? string.Empty,
+            User.GetUserId(),
+            ct);
+        return Ok(new { ok, confirmed, pending, message, devices, endpoint });
+    }
+
+    [HttpPost("tuya/qr/disconnect")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> DisconnectTuyaQr(CancellationToken ct)
+    {
+        var (ok, message) = await _hub.DisconnectTuyaQrAsync(User.GetUserId(), ct);
+        return Ok(new { ok, message });
+    }
 
     [HttpPost("tuya/discover")]
     [Authorize(Roles = "Admin")]

@@ -274,6 +274,29 @@ namespace SmartHome.DAL.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
+                    b.Property<string>("TuyaSharingAccessToken")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TuyaSharingEndpoint")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTimeOffset?>("TuyaSharingExpireAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TuyaSharingRefreshToken")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TuyaSharingUid")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("TuyaSharingUserCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("TuyaUserUid")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");

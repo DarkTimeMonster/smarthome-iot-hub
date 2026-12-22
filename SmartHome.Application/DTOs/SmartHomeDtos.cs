@@ -158,6 +158,8 @@ public record BackupInfoDto(string FileName, string Format, long SizeBytes, Date
 
 public record TuyaConnectRequestDto(string? Region = null, string? ClientId = null, string? ClientSecret = null, string? UserUid = null);
 public record TuyaImportRequestDto(long RoomId, List<TuyaCloudDeviceDto> Devices);
+public record TuyaQrStartRequestDto(string UserCode);
+public record TuyaQrPollRequestDto(string QrToken, string UserCode);
 public record TuyaSettingsViewDto(
     bool Enabled,
     bool IsConfigured,
@@ -165,4 +167,8 @@ public record TuyaSettingsViewDto(
     string Region,
     string ClientId,
     bool HasClientSecret,
-    string? UserUid);
+    string? UserUid,
+    bool SharingConnected = false,
+    string? SharingUserCode = null,
+    string? SharingEndpoint = null,
+    string AuthMode = "none");
