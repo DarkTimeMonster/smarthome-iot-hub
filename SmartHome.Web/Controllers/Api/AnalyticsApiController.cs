@@ -348,14 +348,18 @@ public class AnalyticsApiController : ControllerBase
     {
         var res = await _hub.StartTuyaQrLoginAsync(dto?.UserCode ?? string.Empty, ct);
         string? qrSvg = null;
+        string? qrPngDataUrl = null;
         if (res.Ok && !string.IsNullOrWhiteSpace(res.QrPayload))
         {
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(res.QrPayload, QRCodeGenerator.ECCLevel.M);
             using var svg = new SvgQRCode(data);
             qrSvg = svg.GetGraphic(5, "#0f172a", "#ffffff", drawQuietZones: true);
+            using var png = new PngByteQRCode(data);
+            var pngBytes = png.GetGraphic(14, [15, 23, 42, 255], [255, 255, 255, 255], drawQuietZones: true);
+            qrPngDataUrl = "data:image/png;base64," + Convert.ToBase64String(pngBytes);
         }
-        return Ok(new { ok = res.Ok, qrToken = res.QrToken, qrPayload = res.QrPayload, qrSvg, message = res.Message });
+        return Ok(new { ok = res.Ok, qrToken = res.QrToken, qrPayload = res.QrPayload, qrSvg, qrPngDataUrl, message = res.Message });
     }
 
     [HttpPost("tuya/qr/poll")]
