@@ -1,63 +1,123 @@
 @{
-    ViewData["Title"] = "Энергопотребление и энергосбережение";
+    ViewData["Title"] = "Энергопотребление";
 }
 
-<div class="sh-kpi-grid">
-    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--warning-soft);color:var(--warning);">⚡</div><div><div class="sh-kpi-label">Текущая нагрузка</div><div class="sh-kpi-value" id="enWatts">— Вт</div><div class="sh-kpi-sub">Сумма активных приборов</div></div></div>
-    <div class="sh-kpi"><div class="sh-kpi-icon" style="background:var(--accent-soft);color:var(--accent);">🔋</div><div><div class="sh-kpi-label">Расход за период</div><div class="sh-kpi-value" id="enKwh">— кВт·ч</div><div class="sh-kpi-sub" id="enPeriodSub">За последние 24 часа</div></div></div>
-    <div class="sh-kpi">
-        <div class="sh-kpi-icon" style="background:var(--success-soft);color:var(--success);">₽</div>
-        <div style="flex:1;min-width:0;">
-            <div class="sh-kpi-label" id="enTariffLbl">Оценка затрат (1,40 руб. ПМР/кВт·ч)</div>
-            <div class="sh-kpi-value" id="enCost">— руб. ПМР</div>
-            <div class="sh-kpi-sub">Прогноз за 30 дн.: <span id="enMonthCost">—</span> <span id="enCurSub">руб. ПМР</span></div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">
-                <div class="sh-stepper" title="Тариф (руб. ПМР за кВт·ч)">
-                    <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('enTariffInp', -0.05, 2)" aria-label="Уменьшить тариф">−</button>
-                    <input id="enTariffInp" type="number" step="0.05" min="0.01" class="sh-input sh-stepper-input" value="1.40" title="Тариф (руб. ПМР за кВт·ч)" />
-                    <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('enTariffInp', 0.05, 2)" aria-label="Увеличить тариф">+</button>
+<!-- Top Workspace Header: Segmented Period Switcher + Export -->
+<div class="sh-workspace-bar">
+    <div>
+        <div style="font-size:13px;color:var(--text-muted);" id="enPeriodSub">За последние 24 часа</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="sh-segmented" id="enPeriodGroup" role="tablist" aria-label="Период статистики">
+            <button type="button" class="sh-seg-btn active" data-period="day" onclick="selectEnergyPeriod('day')">День</button>
+            <button type="button" class="sh-seg-btn" data-period="week" onclick="selectEnergyPeriod('week')">7 дней</button>
+            <button type="button" class="sh-seg-btn" data-period="month" onclick="selectEnergyPeriod('month')">Месяц</button>
+            <button type="button" class="sh-seg-btn" data-period="year" onclick="selectEnergyPeriod('year')">Год</button>
+            <button type="button" class="sh-seg-btn" data-period="all" onclick="selectEnergyPeriod('all')">Всё время</button>
+        </div>
+        <a href="/api/reports/export/csv?section=energy" class="sh-btn sh-btn-sm" title="Выгрузить отчёт в CSV">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>CSV</span>
+        </a>
+    </div>
+</div>
+
+<!-- Minimalist 3-Column KPI Strip -->
+<div class="sh-grid-3 mb-3">
+    <div class="sh-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div class="sh-stat-head">
+            <span>Текущая нагрузка</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </div>
+        <div>
+            <div class="sh-kpi-value" id="enWatts" style="font-size:26px;">— Вт</div>
+            <div class="sh-kpi-sub" style="margin-top:4px;">Сумма активных приборов сейчас</div>
+        </div>
+    </div>
+
+    <div class="sh-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div class="sh-stat-head">
+            <span>Расход за период</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>
+        </div>
+        <div>
+            <div class="sh-kpi-value" id="enKwh" style="font-size:26px;">— кВт·ч</div>
+            <div class="sh-kpi-sub" id="enKwhCaption" style="margin-top:4px;">За последние 24 часа</div>
+        </div>
+    </div>
+
+    <div class="sh-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div class="sh-stat-head">
+            <span id="enTariffLbl">Затраты (1,40 руб. ПМР/кВт·ч)</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 17V8h4a2.5 2.5 0 0 1 0 5h-4"/><line x1="8" y1="15" x2="14" y2="15"/></svg>
+        </div>
+        <div>
+            <div class="sh-kpi-value" id="enCost" style="font-size:26px;">— руб. ПМР</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                <span class="sh-kpi-sub" style="margin:0;">Прогноз 30 дн.: <strong style="color:var(--text);" id="enMonthCost">—</strong> <span id="enCurSub">руб. ПМР</span></span>
+                <div style="display:flex;gap:5px;align-items:center;">
+                    <div class="sh-stepper" title="Тариф (руб. ПМР за кВт·ч)">
+                        <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('enTariffInp', -0.05, 2)" aria-label="Уменьшить тариф">−</button>
+                        <input id="enTariffInp" type="number" step="0.05" min="0.01" class="sh-input sh-stepper-input" value="1.40" title="Тариф" />
+                        <button type="button" class="sh-stepper-btn" onclick="SmartHome.stepNumber('enTariffInp', 0.05, 2)" aria-label="Увеличить тариф">+</button>
+                    </div>
+                    <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" style="padding:3px 10px;min-height:28px;font-size:11.5px;" onclick="saveTariff()">ОК</button>
                 </div>
-                <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" style="padding:3px 10px;min-height:28px;font-size:11.5px;" onclick="saveTariff()">Тариф ОК</button>
             </div>
         </div>
     </div>
 </div>
 
-<div class="sh-grid-2 mb-3">
-    <div class="sh-card">
+<!-- Asymmetric 65 / 35 Main Analytics Row -->
+<div class="sh-bento-energy mb-3">
+    <div class="sh-card" style="display:flex;flex-direction:column;">
         <div class="sh-card-header">
-            <h2 class="sh-card-title">📊 Почасовая динамика нагрузки</h2>
-            <select id="enHoursSel" class="sh-select" style="max-width:160px;" onchange="onPeriodChange()">
-                <option value="24">24 часа</option>
-                <option value="72">3 дня</option>
-                <option value="168">7 дней</option>
-            </select>
+            <div>
+                <h2 class="sh-card-title" id="enChartTitle">Динамика нагрузки</h2>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" id="enChartSub">Средняя мощность и расход по интервалам</div>
+            </div>
+            <div class="sh-segmented" id="enMetricGroup">
+                <button type="button" class="sh-seg-btn active" data-metric="watts" onclick="setChartMetric('watts')">Вт</button>
+                <button type="button" class="sh-seg-btn" data-metric="kwh" onclick="setChartMetric('kwh')">кВт·ч</button>
+            </div>
         </div>
-        <div style="height:260px;"><canvas id="enHourlyChart"></canvas></div>
+        <div style="height:280px;position:relative;flex:1;">
+            <canvas id="enHourlyChart"></canvas>
+        </div>
     </div>
 
-    <div class="sh-card">
-        <div class="sh-card-header"><h2 class="sh-card-title">🏠 Распределение по помещениям</h2></div>
-        <div style="height:260px;"><canvas id="enRoomChart"></canvas></div>
+    <div class="sh-card" style="display:flex;flex-direction:column;">
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">По помещениям</h2>
+        </div>
+        <div style="height:190px;position:relative;">
+            <canvas id="enRoomChart"></canvas>
+            <div id="enRoomEmpty" style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;color:var(--text-muted);font-size:12.5px;text-align:center;">
+                Нет данных за выбранный период
+            </div>
+        </div>
+        <div id="enRoomLegend" style="display:flex;flex-direction:column;gap:8px;margin-top:14px;"></div>
     </div>
 </div>
 
-<div class="sh-grid-2">
+<!-- Bottom Detail Row -->
+<div class="sh-bento-energy">
     <div class="sh-card">
         <div class="sh-card-header">
-            <h2 class="sh-card-title">🔌 Потребление по устройствам</h2>
-            <a href="/api/reports/export/csv?section=energy" class="sh-btn sh-btn-sm">Экспорт CSV</a>
+            <h2 class="sh-card-title">Потребление по устройствам</h2>
         </div>
         <div class="sh-table-wrap">
             <table class="sh-table">
-                <thead><tr><th>Устройство</th><th>Мощность</th><th>Расход</th><th>Доля</th></tr></thead>
+                <thead><tr><th>Устройство</th><th>Сейчас</th><th>Расход</th><th>Доля</th></tr></thead>
                 <tbody id="enDeviceTable"></tbody>
             </table>
         </div>
     </div>
 
     <div class="sh-card">
-        <div class="sh-card-header"><h2 class="sh-card-title">🌿 Рекомендации по оптимизации энергопотребления</h2></div>
+        <div class="sh-card-header">
+            <h2 class="sh-card-title">Рекомендации</h2>
+        </div>
         <div id="enRecs" style="display:flex;flex-direction:column;gap:10px;"></div>
     </div>
 </div>
@@ -65,73 +125,186 @@
 @section Scripts {
 <script>
 let hourlyChart = null, roomChart = null;
+let currentPeriod = 'day';
+let currentMetric = 'watts';
+let lastEnergyData = null;
 
-function onPeriodChange() {
-  const hours = Number(document.getElementById('enHoursSel').value);
-  SmartHome.savePrefs({ energyPeriodHours: hours });
-  loadEnergy();
+const ROOM_PALETTE = ['#14b8a6', '#f59e0b', '#6366f1', '#ec4899', '#22c55e', '#64748b'];
+
+function getThemeChartColors() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  return {
+    tick: isLight ? '#666c78' : '#8b91a0',
+    grid: isLight ? 'rgba(17, 24, 39, 0.06)' : 'rgba(255, 255, 255, 0.06)',
+    tooltipBg: isLight ? '#14161a' : '#1f232d',
+    barFill: currentMetric === 'kwh' ? 'rgba(245, 158, 11, 0.78)' : 'rgba(20, 184, 166, 0.78)',
+    barHover: currentMetric === 'kwh' ? '#f59e0b' : '#14b8a6'
+  };
 }
 
-async function loadEnergy(syncLive = false) {
-  const hours = Number(document.getElementById('enHoursSel').value);
-  const data = await SmartHome.api(`/api/energy?hours=${hours}${syncLive ? '&sync=true' : ''}`);
+function selectEnergyPeriod(period) {
+  currentPeriod = period;
+  document.querySelectorAll('#enPeriodGroup .sh-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.period === period);
+  });
+  // For multi-day periods default to kWh when user hasn't forced watts, for day show watts
+  currentMetric = period === 'day' ? 'watts' : 'kwh';
+  updateMetricButtons();
+  try { localStorage.setItem('sh_energy_period', period); } catch { }
+  loadEnergy(false);
+}
 
-  const cur = data.currencyLabel || 'руб. ПМР';
-  const tariff = data.tariffPerKwh ?? 1.40;
-  document.getElementById('enWatts').textContent = `${data.currentTotalWatts} Вт`;
-  document.getElementById('enKwh').textContent = `${data.totalKwh24h} кВт·ч`;
-  document.getElementById('enPeriodSub').textContent = `За последние ${hours} ч`;
-  document.getElementById('enTariffLbl').textContent = `Оценка затрат (${tariff} ${cur}/кВт·ч)`;
-  document.getElementById('enCost').textContent = `${data.estimatedDailyCostRub} ${cur}`;
-  document.getElementById('enMonthCost').textContent = (data.estimatedDailyCostRub * (24 / hours) * 30).toFixed(2);
-  document.getElementById('enCurSub').textContent = cur;
-  const tInp = document.getElementById('enTariffInp');
-  if (tInp && document.activeElement !== tInp) tInp.value = Number(tariff).toFixed(2);
+function setChartMetric(metric) {
+  currentMetric = metric;
+  updateMetricButtons();
+  if (lastEnergyData) renderTimelineChart(lastEnergyData);
+}
 
+function updateMetricButtons() {
+  document.querySelectorAll('#enMetricGroup .sh-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.metric === currentMetric);
+  });
+}
+
+function renderTimelineChart(data) {
   const ctx1 = document.getElementById('enHourlyChart');
+  const colors = getThemeChartColors();
+  const points = data.hourlyDynamics || [];
+  const tariff = data.tariffPerKwh ?? 1.40;
+  const cur = data.currencyLabel || 'руб. ПМР';
+
+  const values = points.map(x => currentMetric === 'kwh' ? x.totalKwh : x.totalWatts);
+  const unit = currentMetric === 'kwh' ? 'кВт·ч' : 'Вт';
+
+  const titles = {
+    day: 'Почасовая динамика (24 ч)',
+    week: 'Динамика за 7 дней',
+    month: 'Динамика за 30 дней',
+    year: 'Динамика по месяцам (12 мес.)',
+    all: 'История потребления за всё время'
+  };
+  document.getElementById('enChartTitle').textContent = titles[currentPeriod] || 'Динамика потребления';
+  document.getElementById('enChartSub').textContent = currentMetric === 'kwh'
+    ? 'Суммарный расход электроэнергии (кВт·ч)'
+    : 'Средняя активная мощность (Вт)';
+
   if (hourlyChart) hourlyChart.destroy();
   hourlyChart = new Chart(ctx1, {
     type: 'bar',
     data: {
-      labels: data.hourlyDynamics.map(x => x.label),
+      labels: points.map(x => x.label),
       datasets: [{
-        label: 'Мощность (Вт)',
-        data: data.hourlyDynamics.map(x => x.totalWatts),
-        backgroundColor: 'rgba(14, 165, 233, 0.55)',
-        borderColor: '#0ea5e9',
-        borderWidth: 1,
-        borderRadius: 5
+        label: unit,
+        data: values,
+        backgroundColor: colors.barFill,
+        hoverBackgroundColor: colors.barHover,
+        borderRadius: 6,
+        borderSkipped: false,
+        maxBarThickness: 28
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: colors.tooltipBg,
+          titleColor: '#f3f4f6',
+          bodyColor: '#d1d5db',
+          padding: 10,
+          cornerRadius: 10,
+          callbacks: {
+            label: (ctx) => {
+              const pt = points[ctx.dataIndex];
+              if (!pt) return `${ctx.parsed.y} ${unit}`;
+              const cost = (pt.totalKwh * tariff).toFixed(2);
+              return [
+                ` Мощность: ${pt.totalWatts} Вт`,
+                ` Расход: ${pt.totalKwh} кВт·ч (${cost} ${cur})`
+              ];
+            }
+          }
+        }
+      },
       scales: {
-        x: { ticks: { color: '#94a7c4' }, grid: { display: false } },
-        y: { ticks: { color: '#94a7c4' }, grid: { color: 'rgba(148,167,196,.12)' } }
+        x: {
+          ticks: { color: colors.tick, maxRotation: 0, autoSkip: true, maxTicksLimit: 12, font: { size: 11 } },
+          grid: { display: false },
+          border: { display: false }
+        },
+        y: {
+          beginAtZero: true,
+          ticks: { color: colors.tick, font: { size: 11 } },
+          grid: { color: colors.grid },
+          border: { display: false }
+        }
       }
     }
   });
+}
 
+async function loadEnergy(syncLive = false) {
+  const data = await SmartHome.api(`/api/energy?period=${encodeURIComponent(currentPeriod)}${syncLive ? '&sync=true' : ''}`);
+  lastEnergyData = data;
+
+  const cur = data.currencyLabel || 'руб. ПМР';
+  const tariff = data.tariffPerKwh ?? 1.40;
+  const periodLabel = data.periodLabel || 'За период';
+
+  document.getElementById('enWatts').textContent = `${data.currentTotalWatts} Вт`;
+  document.getElementById('enKwh').textContent = `${data.totalKwh24h} кВт·ч`;
+  document.getElementById('enPeriodSub').textContent = periodLabel;
+  document.getElementById('enKwhCaption').textContent = periodLabel;
+  document.getElementById('enTariffLbl').textContent = `Затраты (${Number(tariff).toFixed(2)} ${cur}/кВт·ч)`;
+  document.getElementById('enCost').textContent = `${data.estimatedDailyCostRub} ${cur}`;
+  document.getElementById('enMonthCost').textContent = Number(data.monthlyForecastCostRub ?? 0).toFixed(2);
+  document.getElementById('enCurSub').textContent = cur;
+
+  const tInp = document.getElementById('enTariffInp');
+  if (tInp && document.activeElement !== tInp) tInp.value = Number(tariff).toFixed(2);
+
+  renderTimelineChart(data);
+
+  // Room breakdown doughnut + clean list legend
+  const hasRooms = data.byRoom && data.byRoom.length > 0 && data.byRoom.some(r => r.totalKwh > 0 || r.powerWatts > 0);
+  document.getElementById('enRoomEmpty').style.display = hasRooms ? 'none' : 'flex';
   const ctx2 = document.getElementById('enRoomChart');
   if (roomChart) roomChart.destroy();
-  roomChart = new Chart(ctx2, {
-    type: 'doughnut',
-    data: {
-      labels: data.byRoom.map(r => `${r.name} (${r.sharePercent}%)`),
-      datasets: [{
-        data: data.byRoom.map(r => r.totalKwh),
-        backgroundColor: ['#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b'],
-        borderWidth: 0
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { position: 'right', labels: { color: '#94a7c4' } } }
-    }
-  });
+  if (hasRooms) {
+    const useWattsFallback = data.byRoom.every(r => r.totalKwh === 0);
+    roomChart = new Chart(ctx2, {
+      type: 'doughnut',
+      data: {
+        labels: data.byRoom.map(r => r.name),
+        datasets: [{
+          data: data.byRoom.map(r => useWattsFallback ? r.powerWatts : r.totalKwh),
+          backgroundColor: ROOM_PALETTE,
+          borderWidth: 0,
+          hoverOffset: 4
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '68%',
+        plugins: { legend: { display: false } }
+      }
+    });
+    document.getElementById('enRoomLegend').innerHTML = data.byRoom.map((r, i) => `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span style="width:9px;height:9px;border-radius:99px;background:${ROOM_PALETTE[i % ROOM_PALETTE.length]};flex-shrink:0;"></span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${SmartHome.esc(r.name)}</span>
+        </div>
+        <span class="sh-num" style="color:var(--text-muted);white-space:nowrap;">
+          <strong style="color:var(--text);">${r.totalKwh > 0 ? r.totalKwh + ' кВт·ч' : r.powerWatts + ' Вт'}</strong> · ${r.sharePercent}%
+        </span>
+      </div>`).join('');
+  } else {
+    document.getElementById('enRoomLegend').innerHTML = '';
+  }
 
   document.getElementById('enDeviceTable').innerHTML = data.byDevice.length
     ? data.byDevice.map(d => {
@@ -139,28 +312,29 @@ async function loadEnergy(syncLive = false) {
         d.voltageV != null ? `${d.voltageV} В` : '',
         d.currentMa != null ? `${d.currentMa} мА` : '',
         d.totalAllTimeKwh != null ? `Всего: ${d.totalAllTimeKwh} кВт·ч` : ''
-      ].filter(Boolean).join(' • ');
+      ].filter(Boolean).join(' · ');
       return `
       <tr>
         <td>
           <strong>${SmartHome.esc(d.name)}</strong>
-          ${elecMeta ? `<div style="font-size:11px;color:var(--text-muted);">${SmartHome.esc(elecMeta)}</div>` : ''}
+          ${elecMeta ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">${SmartHome.esc(elecMeta)}</div>` : ''}
         </td>
-        <td>${d.powerWatts} Вт</td>
-        <td>${d.totalKwh} кВт·ч</td>
+        <td class="sh-num">${d.powerWatts} Вт</td>
+        <td class="sh-num"><strong>${d.totalKwh}</strong> кВт·ч</td>
         <td style="min-width:110px;">
-          <div style="font-size:11.5px;margin-bottom:3px;">${d.sharePercent}%</div>
-          <div style="height:6px;border-radius:99px;background:var(--surface-3);overflow:hidden;">
-            <div style="height:100%;width:${Math.min(100, d.sharePercent)}%;background:var(--accent);"></div>
+          <div class="sh-num" style="font-size:11.5px;margin-bottom:4px;color:var(--text-muted);">${d.sharePercent}%</div>
+          <div style="height:5px;border-radius:99px;background:var(--surface-3);overflow:hidden;">
+            <div style="height:100%;width:${Math.min(100, d.sharePercent)}%;background:var(--accent);border-radius:99px;"></div>
           </div>
         </td>
       </tr>`;
     }).join('')
-    : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Нет реальных замеров энергопотребления за выбранный период.</td></tr>';
+    : '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">Нет замеров энергопотребления за выбранный период.</td></tr>';
 
   document.getElementById('enRecs').innerHTML = data.recommendations.map(r => `
-    <div style="padding:12px 14px;border-radius:10px;background:var(--surface-2);border-left:3px solid var(--success);font-size:13px;">
-      ${SmartHome.esc(r)}
+    <div style="display:flex;align-items:flex-start;gap:10px;padding:11px 13px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);font-size:12.5px;line-height:1.45;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      <span>${SmartHome.esc(r)}</span>
     </div>`).join('');
 }
 
@@ -179,8 +353,17 @@ async function saveTariff() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  const savedHours = SmartHome.getPrefs().energyPeriodHours || 24;
-  document.getElementById('enHoursSel').value = String(savedHours);
+  let saved = 'day';
+  try {
+    const p = localStorage.getItem('sh_energy_period');
+    if (p && ['day', 'week', 'month', 'year', 'all'].includes(p)) saved = p;
+  } catch { }
+  currentPeriod = saved;
+  currentMetric = saved === 'day' ? 'watts' : 'kwh';
+  document.querySelectorAll('#enPeriodGroup .sh-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.period === saved);
+  });
+  updateMetricButtons();
   loadEnergy(true);
   SmartHome.on('deviceUpdated', () => loadEnergy(false));
   document.addEventListener('visibilitychange', () => {

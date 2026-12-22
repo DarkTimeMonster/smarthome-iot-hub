@@ -50,14 +50,20 @@ public class AnalyticsApiController : ControllerBase
     }
 
     [HttpGet("energy")]
-    public async Task<IActionResult> GetEnergy([FromQuery] int? hours = null, [FromQuery] bool sync = false, CancellationToken ct = default)
+    public async Task<IActionResult> GetEnergy(
+        [FromQuery] string? period = null,
+        [FromQuery] int? hours = null,
+        [FromQuery] bool sync = false,
+        CancellationToken ct = default)
     {
         if (sync)
             await _devices.SyncTuyaDevicesLiveAsync(force: false, ct);
+        if (!string.IsNullOrWhiteSpace(period))
+            return Ok(await _analytics.GetEnergyAnalyticsAsync(period, ct));
+
         var prefs = UserCookiePrefsHelper.Read(Request);
         var h = hours ?? prefs.EnergyPeriodHours;
-        var data = await _analytics.GetEnergyAnalyticsAsync(h, ct);
-        return Ok(data);
+        return Ok(await _analytics.GetEnergyAnalyticsAsync(h, ct));
     }
 
     [HttpGet("analytics")]

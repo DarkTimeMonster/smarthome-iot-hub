@@ -4,41 +4,47 @@
     var canManage = User.IsAdmin();
 }
 
-<div class="sh-card mb-3">
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
-        <div style="display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:220px;">
-            <input id="devSearch" class="sh-input" style="flex:1;min-width:160px;max-width:240px;" placeholder="Поиск устройства..." oninput="loadDevices()" />
-            <select id="devRoomFilter" class="sh-select" style="max-width:180px;" onchange="onRoomFilterChange()"><option value="">Все комнаты</option></select>
-            <select id="devCatFilter" class="sh-select" style="max-width:170px;" onchange="loadDevices()">
-                <option value="">Все типы</option>
-                <option value="Lighting">Освещение</option>
-                <option value="Outlet">Розетки и реле</option>
-                <option value="Climate">Климат</option>
-                <option value="Appliance">Техника / ТВ / ПК</option>
-                <option value="Lock">Умные замки</option>
-                <option value="Security">Охрана</option>
-            </select>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="sh-btn" id="syncDevicesBtn" onclick="syncDevicesNow()" title="Проверить реальное состояние всех устройств прямо сейчас">🔄 Обновить статусы</button>
-            @if (canManage)
-            {
-                <button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить устройство</button>
-            }
-        </div>
-    </div>
-</div>
-
-<!-- Quick Rooms Strip -->
-<div class="sh-card mb-3" id="roomsStripCard">
-    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;" id="roomsQuickList"></div>
+<!-- Spatial Workspace Bar: Interactive Room Tabs + Compact Search & Primary Actions (No stacked boxes!) -->
+<input type="hidden" id="devRoomFilter" value="" />
+<div class="sh-workspace-bar">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+        <div class="sh-room-tabs" id="roomsQuickList" role="tablist" aria-label="Комнаты"></div>
         @if (canManage)
         {
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;">
-                <input id="quickPageRoomName" class="sh-input" style="width:175px;" placeholder="Новая комната..." />
-                <button class="sh-btn sh-btn-sm sh-btn-primary" onclick="quickCreateRoomFromPage()">Добавить комнату</button>
+            <button type="button" class="sh-room-tab" id="toggleNewRoomBtn" onclick="toggleQuickRoomPop()" style="border-style:dashed;">
+                <span>+ Комната</span>
+            </button>
+            <div id="quickRoomInlineWrap" style="display:none;align-items:center;gap:5px;">
+                <input id="quickPageRoomName" class="sh-input" style="width:155px;padding:5px 10px;min-height:32px;font-size:12.5px;" placeholder="Название комнаты..." onkeydown="if(event.key==='Enter'){event.preventDefault();quickCreateRoomFromPage();}" />
+                <button type="button" class="sh-btn sh-btn-sm sh-btn-primary" onclick="quickCreateRoomFromPage()">Добавить комнату</button>
+                <button type="button" class="sh-icon-action" onclick="toggleQuickRoomPop(false)" aria-label="Отмена">✕</button>
             </div>
+        }
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="sh-search-wrap" style="width:190px;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="devSearch" class="sh-input" placeholder="Поиск..." oninput="loadDevices()" />
+        </div>
+        <select id="devCatFilter" class="sh-select" style="width:150px;" onchange="loadDevices()">
+            <option value="">Все типы</option>
+            <option value="Lighting">Освещение</option>
+            <option value="Outlet">Розетки и реле</option>
+            <option value="Climate">Климат</option>
+            <option value="Appliance">Техника</option>
+            <option value="Lock">Замки</option>
+            <option value="Security">Охрана</option>
+        </select>
+        <button class="sh-btn sh-btn-icon" id="syncDevicesBtn" onclick="syncDevicesNow()" title="Проверить реальное состояние устройств" aria-label="Обновить статусы">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+        @if (canManage)
+        {
+            <button class="sh-btn sh-btn-primary" onclick="openWizard()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Добавить</span>
+            </button>
         }
     </div>
 </div>
@@ -388,14 +394,38 @@ let lastDiscovered = [];
 let lastTuyaDevices = [];
 let bluetoothHardwareAvailable = false;
 
+function toggleQuickRoomPop(forceOpen = null) {
+  const wrap = document.getElementById('quickRoomInlineWrap');
+  const btn = document.getElementById('toggleNewRoomBtn');
+  if (!wrap || !btn) return;
+  const open = forceOpen !== null ? forceOpen : (wrap.style.display === 'none');
+  wrap.style.display = open ? 'inline-flex' : 'none';
+  btn.style.display = open ? 'none' : 'inline-flex';
+  if (open) document.getElementById('quickPageRoomName')?.focus();
+}
+
+function renderRoomTabs() {
+  const activeId = document.getElementById('devRoomFilter').value || '';
+  const listEl = document.getElementById('roomsQuickList');
+  if (!listEl) return;
+  const allBtn = `<button type="button" class="sh-room-tab ${activeId === '' ? 'active' : ''}" onclick="selectRoomTab('')">Все</button>`;
+  const roomBtns = allRooms.map(r =>
+    `<button type="button" class="sh-room-tab ${String(r.id) === activeId ? 'active' : ''}" onclick="selectRoomTab('${r.id}')">${SmartHome.esc(r.name)}</button>`
+  ).join('');
+  listEl.innerHTML = allBtn + roomBtns;
+}
+
+function selectRoomTab(roomId) {
+  document.getElementById('devRoomFilter').value = roomId;
+  renderRoomTabs();
+  onRoomFilterChange();
+}
+
 async function refreshRooms(selectRoomId = null) {
   allRooms = await SmartHome.api('/api/rooms');
   const filter = document.getElementById('devRoomFilter');
   const modalSel = document.getElementById('devRoom');
   const prevFilter = filter.value;
-
-  filter.innerHTML = '<option value="">Все комнаты</option>' +
-    allRooms.map(r => `<option value="${r.id}">${SmartHome.esc(r.name)}</option>`).join('');
 
   if (allRooms.length === 0) {
     modalSel.innerHTML = '<option value="">— Сначала создайте комнату —</option>';
@@ -404,13 +434,8 @@ async function refreshRooms(selectRoomId = null) {
     if (selectRoomId) modalSel.value = String(selectRoomId);
   }
 
-  if (prevFilter && allRooms.some(r => String(r.id) === prevFilter)) filter.value = prevFilter;
-
-  const listEl = document.getElementById('roomsQuickList');
-  listEl.innerHTML = allRooms.length
-    ? '<span style="font-size:12px;color:var(--text-muted);font-weight:600;">Ваши комнаты:</span>' +
-      allRooms.map(r => `<span class="sh-pill">🏠 ${SmartHome.esc(r.name)}</span>`).join('')
-    : '<span style="font-size:12.5px;color:var(--warning);">🏠 Комнаты еще не созданы — добавьте первую комнату, затем подключайте устройства.</span>';
+  if (prevFilter && !allRooms.some(r => String(r.id) === prevFilter)) filter.value = '';
+  renderRoomTabs();
 }
 
 async function initDevicesPage() {
@@ -418,6 +443,7 @@ async function initDevicesPage() {
   const prefs = SmartHome.getPrefs();
   if (prefs.defaultRoomId && allRooms.some(r => r.id === Number(prefs.defaultRoomId))) {
     document.getElementById('devRoomFilter').value = String(prefs.defaultRoomId);
+    renderRoomTabs();
   }
   await loadDevices(true);
 
@@ -433,7 +459,7 @@ async function initDevicesPage() {
       endpoint: qs.get('addAddr'),
       category: qs.get('addCat') || 'Appliance',
       hideAddressField: true,
-      hint: '✓ Устройство найдено автоматически! Просто выберите комнату и нажмите «Сохранить».'
+      hint: 'Устройство найдено автоматически — выберите комнату и нажмите «Сохранить».'
     });
   }
 }
@@ -445,6 +471,7 @@ async function quickCreateRoomFromPage() {
   try {
     await SmartHome.api('/api/rooms', { method: 'POST', body: { name, floor: 1 } });
     inp.value = '';
+    toggleQuickRoomPop(false);
     SmartHome.toast('Комната создана', name, 'success');
     await refreshRooms();
   } catch (e) { SmartHome.toast('Ошибка', e.message, 'danger'); }
@@ -477,11 +504,30 @@ function onRoomFilterChange() {
 }
 
 function humanConnectionLabel(proto) {
-  if (proto === 'TuyaCloud') return '☁️ Tuya / Smart Life';
+  if (proto === 'TuyaCloud') return 'Smart Life';
   if (proto === 'Bluetooth') return 'Bluetooth';
-  if (proto === 'MQTT') return 'MQTT / Умный дом';
-  if (proto === 'WakeOnLan') return 'Домашняя сеть (пробуждение)';
-  return 'Домашний Wi-Fi';
+  if (proto === 'MQTT') return 'MQTT';
+  if (proto === 'WakeOnLan') return 'Wake-on-LAN';
+  return 'Wi-Fi';
+}
+
+function deviceCategorySvg(cat, name) {
+  const n = (name || '').toLowerCase();
+  if (cat === 'Lighting')
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/></svg>';
+  if (n.includes('чайник') || n.includes('kettle'))
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>';
+  if (n.includes('бойлер') || n.includes('нагрев') || n.includes('boiler'))
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>';
+  if (cat === 'Climate' || n.includes('вентил') || n.includes('охлад'))
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>';
+  if (cat === 'Lock')
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+  if (cat === 'Security')
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+  if (cat === 'Outlet')
+    return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>';
+  return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
 }
 
 async function loadDevices(syncLive = false) {
@@ -499,13 +545,15 @@ async function loadDevices(syncLive = false) {
 
   if (!currentDevices.length) {
     grid.innerHTML = `
-      <div class="sh-card" style="grid-column:1/-1;text-align:center;padding:34px 20px;">
-        <div style="font-size:38px;margin-bottom:10px;">🏠</div>
-        <h3 style="margin:0 0 8px;">Пока нет подключенных устройств</h3>
-        <p style="color:var(--text-muted);max-width:520px;margin:0 auto 18px;">
-          Нажмите кнопку ниже — хаб сам найдёт устройства в домашнем Wi-Fi, рядом по Bluetooth или подключит ваш телефон по QR-коду без ввода IP-адресов.
+      <div class="sh-card" style="grid-column:1/-1;text-align:center;padding:42px 20px;">
+        <div style="width:48px;height:48px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;color:var(--text-muted);margin-bottom:14px;">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h4M14 12h4"/></svg>
+        </div>
+        <h3 style="margin:0 0 6px;font-size:16px;">Нет подключённых устройств</h3>
+        <p style="color:var(--text-muted);max-width:460px;margin:0 auto 18px;font-size:13px;">
+          Подключите аккаунт Smart Life / Tuya или найдите устройства в локальной сети.
         </p>
-        ${canManage ? `<button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить первое устройство</button>` : ''}
+        ${canManage ? `<button class="sh-btn sh-btn-primary" onclick="openWizard()">+ Добавить устройство</button>` : ''}
       </div>`;
     return;
   }
@@ -522,13 +570,29 @@ async function loadDevices(syncLive = false) {
       if (st.liveVoltageV != null) liveVoltageV = st.liveVoltageV;
       if (st.liveCurrentMa != null) liveCurrentMa = st.liveCurrentMa;
     } catch { }
-    const stateLabel = !d.isOnline ? 'Не в сети' : (isBle ? (bleBattery != null ? `Bluetooth • 🔋 ${bleBattery}%` : 'Подключено') : (isPingOnly ? 'В сети (Дома)' : (isLock ? (d.isLocked ? 'Закрыт' : 'Открыт') : (isOn ? 'Включено' : 'Выключено'))));
+
+    const stateLabel = !d.isOnline ? 'Нет связи' : (isBle ? (bleBattery != null ? `Заряд ${bleBattery}%` : 'Подключено') : (isPingOnly ? 'В сети' : (isLock ? (d.isLocked ? 'Закрыт' : 'Открыт') : (isOn ? 'Включено' : 'Выключено'))));
+    const statusCls = !d.isOnline ? 'offline' : (isOn || isPingOnly || isBle ? 'on' : 'off');
+    const elecMeta = [
+      liveVoltageV != null && d.isOnline ? `${liveVoltageV} В` : '',
+      liveCurrentMa != null && isOn && liveCurrentMa > 0 ? `${liveCurrentMa} мА` : ''
+    ].filter(Boolean).join(' · ');
+
+    const bodyHtml = (d.currentPowerWatts > 0 && isOn)
+      ? `<div class="sh-tile-metric">${d.currentPowerWatts}<small>Вт</small></div>
+         <div class="sh-num" style="font-size:11.5px;color:var(--text-muted);text-align:right;">${elecMeta || humanConnectionLabel(d.protocol)}</div>`
+      : `<span class="sh-tile-status ${statusCls}"><span class="sh-dot" style="width:7px;height:7px;"></span>${stateLabel}</span>
+         <span style="font-size:11.5px;color:var(--text-muted);">${elecMeta ? elecMeta + ' · ' : ''}${humanConnectionLabel(d.protocol)}</span>`;
+
     return `
-    <div class="sh-card sh-card-hover ${isOn || isPingOnly || isBle ? 'sh-card-active' : ''} ${!d.isOnline ? 'sh-card-alert' : ''}">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;">
-        <div>
-          <div style="font-weight:700;font-size:15px;">${SmartHome.esc(d.name)}</div>
-          <div style="font-size:12px;color:var(--text-muted);">${SmartHome.esc(d.roomName)} • ${SmartHome.categoryRu(d.category)}</div>
+    <div class="sh-device-tile ${isOn || isPingOnly || isBle ? 'is-on' : ''} ${!d.isOnline ? 'is-offline' : ''}">
+      <div class="sh-tile-top">
+        <div class="sh-tile-ident">
+          <div class="sh-tile-ico">${deviceCategorySvg(d.category, d.name)}</div>
+          <div style="min-width:0;">
+            <div class="sh-tile-name" title="${SmartHome.esc(d.name)}">${SmartHome.esc(d.name)}</div>
+            <div class="sh-tile-sub">${SmartHome.esc(d.roomName)} · ${SmartHome.categoryRu(d.category)}</div>
+          </div>
         </div>
         ${!isPingOnly && !isBle ? `
         <label class="sh-switch">
@@ -537,25 +601,22 @@ async function loadDevices(syncLive = false) {
         </label>` : ''}
       </div>
 
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
-        <span class="sh-pill ${!d.isOnline ? 'sh-pill-danger' : (isOn || isPingOnly || isBle ? 'sh-pill-success' : '')}">${stateLabel}</span>
-        ${d.currentPowerWatts > 0 ? `<span class="sh-pill">⚡ ${d.currentPowerWatts} Вт</span>` : ''}
-        ${liveVoltageV != null && d.isOnline ? `<span class="sh-pill">${liveVoltageV} В</span>` : ''}
-        ${liveCurrentMa != null && isOn && liveCurrentMa > 0 ? `<span class="sh-pill">${liveCurrentMa} мА</span>` : ''}
-        <span class="sh-pill">${humanConnectionLabel(d.protocol)}</span>
-      </div>
+      <div class="sh-tile-body">${bodyHtml}</div>
 
-      <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px;">
-        Последний отклик: ${SmartHome.fmtTime(d.lastSeenAt)}
-      </div>
-
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;border-top:1px solid var(--border);padding-top:10px;">
-        <button class="sh-btn sh-btn-sm" onclick="pingDevice(${d.id})">📶 Проверить</button>
-        ${canManage ? `
-        <div style="display:flex;gap:6px;">
-          <button class="sh-btn sh-btn-sm" onclick="editDevice(${d.id})">Настр.</button>
-          <button class="sh-btn sh-btn-sm sh-btn-danger" onclick="deleteDevice(${d.id}, '${SmartHome.esc(d.name)}')">Удалить</button>
-        </div>` : ''}
+      <div class="sh-tile-foot">
+        <span class="sh-num" title="Последний отклик">${SmartHome.fmtTime(d.lastSeenAt)}</span>
+        <div class="sh-tile-actions">
+          <button class="sh-icon-action" onclick="pingDevice(${d.id})" title="Проверить связь" aria-label="Проверить связь">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          ${canManage ? `
+          <button class="sh-icon-action" onclick="editDevice(${d.id})" title="Настройки устройства" aria-label="Настройки">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="sh-icon-action danger" onclick="deleteDevice(${d.id}, '${SmartHome.esc(d.name)}')" title="Удалить устройство" aria-label="Удалить">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>` : ''}
+        </div>
       </div>
     </div>`;
   }).join('');
@@ -1500,7 +1561,8 @@ async function testDeviceConnection() {
 
 async function syncDevicesNow() {
   const btn = document.getElementById('syncDevicesBtn');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Проверка...'; }
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
   try {
     await SmartHome.api('/api/devices/sync', { method: 'POST' });
     await loadDevices(false);
@@ -1508,7 +1570,7 @@ async function syncDevicesNow() {
   } catch (e) {
     SmartHome.toast('Ошибка синхронизации', e.message, 'danger');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔄 Обновить статусы'; }
+    if (btn) { btn.disabled = false; btn.style.opacity = ''; btn.innerHTML = origHtml; }
   }
 }
 

@@ -175,8 +175,9 @@ public class CoreServicesAndFlowEngineTests
             new EnergyMetric { DeviceId = dev.Id, PowerWatts = 40m, ConsumedKwh = 0.01m, RecordedAt = now.AddMinutes(-1) });
         await db.SaveChangesAsync();
         var energySummary = await analytics.GetEnergyAnalyticsAsync(24);
-        Assert.Single(energySummary.HourlyDynamics);
-        Assert.Equal(40m, energySummary.HourlyDynamics[0].TotalWatts);
+        Assert.Equal(24, energySummary.HourlyDynamics.Count);
+        var activeBucket = Assert.Single(energySummary.HourlyDynamics, p => p.TotalWatts > 0m);
+        Assert.Equal(40m, activeBucket.TotalWatts);
 
         var xlsxBytes = await analytics.ExportExcelReportAsync();
         using (var ms = new MemoryStream(xlsxBytes))
@@ -400,5 +401,125 @@ public class CoreServicesAndFlowEngineTests
         Assert.True(cmdOff.Success);
         Assert.Equal(0m, cmdOff.MeasuredPowerWatts);
         Assert.Equal(false, cmdOff.ActualIsOn);
+    }
+
+    [Fact]
+    public async Task TuyaSharing_Code2008_AutoDiscoversSpecFunction_And_Retries()
+    {
+        var sentCodes = new List<string>();
+        var handler = new TestHttpTransportHandler();
+        handler.Responder = req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var rid = req.Headers.GetValues("X-requestId").First();
+            var hashKey = TuyaCloudClient.ComputeSharingHashKey(rid, "refresh-kettle");
+            var secret = TuyaCloudClient.ComputeSharingSecret(rid, "", hashKey);
+
+            HttpResponseMessage JsonResp(string json) => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+
+            if (path.EndsWith("/v1.1/m/life/kettle01/specifications"))
+            {
+                var specJson = """{"functions":[{"code":"start","type":"Boolean","values":"{}"},{"code":"temp_set","type":"Integer","values":"{}"}],"status":[]}""";
+                var enc = TuyaCloudClient.AesGcmEncryptSharing(specJson, secret);
+                return JsonResp(JsonSerializer.Serialize(new { success = true, result = enc }));
+            }
+
+            if (path.EndsWith("/v1.1/m/thing/kettle01/commands"))
+            {
+                var rawBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                using var bDoc = JsonDocument.Parse(rawBody);
+                var dec = TuyaCloudClient.AesGcmDecryptSharing(bDoc.RootElement.GetProperty("encdata").GetString()!, secret);
+                using var cDoc = JsonDocument.Parse(dec);
+                var code = cDoc.RootElement.GetProperty("commands")[0].GetProperty("code").GetString()!;
+                sentCodes.Add(code);
+
+                if (code == "switch_1")
+                    return JsonResp("""{"success":false,"code":"2008","msg":"command or value not support"}""");
+
+                var encOk = TuyaCloudClient.AesGcmEncryptSharing("true", secret);
+                return JsonResp(JsonSerializer.Serialize(new { success = true, result = encOk }));
+            }
+
+            if (path.EndsWith("/v1.0/m/life/ha/devices/detail"))
+            {
+                var detailJson = """[{"id":"kettle01","name":"Чайник","category":"bh","online":true,"status":[{"code":"start","value":true}]}]""";
+                var enc = TuyaCloudClient.AesGcmEncryptSharing(detailJson, secret);
+                return JsonResp(JsonSerializer.Serialize(new { success = true, result = enc }));
+            }
+
+            return JsonResp("""{"success":true,"result":{}}""");
+        };
+
+        var tuya = new TuyaCloudClient(new HttpClient(handler));
+        tuya.ConfigureSharing(new TuyaSharingSession("U1", "https://apigw.tuyaeu.com", "acc-1", "refresh-kettle", "uid-1", DateTimeOffset.UtcNow.AddHours(2)));
+
+        var res = await tuya.SendCommandAsync("kettle01", "switch_1", "turn_on");
+        Assert.True(res.Success);
+        Assert.Equal("start", res.ResolvedSwitchCode);
+        Assert.Equal(["switch_1", "start"], sentCodes);
+    }
+
+    [Fact]
+    public async Task EnergyAnalytics_SupportsDayWeekMonthYearAndAllTimePeriods()
+    {
+        await using var db = await TestDbFactory.CreateCleanSeededAsync();
+        var room = new SmartHome.Domain.Entities.Room { Name = "Кухня", Floor = 1 };
+        db.Rooms.Add(room);
+        await db.SaveChangesAsync();
+
+        var dev = new SmartHome.Domain.Entities.Device
+        {
+            Name = "PNI-WP800",
+            RoomId = room.Id,
+            Category = SmartHome.Domain.Enums.DeviceCategory.Outlet,
+            Protocol = "TuyaCloud",
+            EndpointAddress = "dev1",
+            IsOnline = true,
+            Status = SmartHome.Domain.Enums.DeviceStatus.On,
+            CurrentPowerWatts = 150m,
+            SettingsJson = """{"tuyaTodayKwh":0.42,"tuyaTotalKwh":12.5}"""
+        };
+        db.Devices.Add(dev);
+        await db.SaveChangesAsync();
+
+        var now = DateTimeOffset.UtcNow;
+        db.EnergyMetrics.AddRange(
+            new SmartHome.Domain.Entities.EnergyMetric { DeviceId = dev.Id, PowerWatts = 150m, ConsumedKwh = 0.15m, RecordedAt = now.AddHours(-2) },
+            new SmartHome.Domain.Entities.EnergyMetric { DeviceId = dev.Id, PowerWatts = 120m, ConsumedKwh = 0.60m, RecordedAt = now.AddDays(-3) },
+            new SmartHome.Domain.Entities.EnergyMetric { DeviceId = dev.Id, PowerWatts = 100m, ConsumedKwh = 1.25m, RecordedAt = now.AddDays(-20) },
+            new SmartHome.Domain.Entities.EnergyMetric { DeviceId = dev.Id, PowerWatts = 90m, ConsumedKwh = 2.00m, RecordedAt = now.AddMonths(-3) }
+        );
+        await db.SaveChangesAsync();
+
+        var events = new EventAndNotificationService(db, new NullRealtimeNotifier());
+        var analytics = new AnalyticsReportService(db, events);
+
+        var day = await analytics.GetEnergyAnalyticsAsync("day");
+        Assert.Equal("day", day.Period);
+        Assert.Equal(24, day.HourlyDynamics.Count);
+        Assert.True(day.TotalKwh24h >= 0.42m);
+
+        var week = await analytics.GetEnergyAnalyticsAsync("week");
+        Assert.Equal("week", week.Period);
+        Assert.Equal(7, week.HourlyDynamics.Count);
+        Assert.Equal(0.75m, week.TotalKwh24h);
+
+        var month = await analytics.GetEnergyAnalyticsAsync("month");
+        Assert.Equal("month", month.Period);
+        Assert.Equal(30, month.HourlyDynamics.Count);
+        Assert.Equal(2.00m, month.TotalKwh24h);
+
+        var year = await analytics.GetEnergyAnalyticsAsync("year");
+        Assert.Equal("year", year.Period);
+        Assert.Equal(12, year.HourlyDynamics.Count);
+        Assert.Equal(4.00m, year.TotalKwh24h);
+
+        var all = await analytics.GetEnergyAnalyticsAsync("all");
+        Assert.Equal("all", all.Period);
+        Assert.True(all.HourlyDynamics.Count >= 3);
+        Assert.Equal(12.5m, all.TotalKwh24h); // uses real Tuya lifetime total when higher than partial DB rows
     }
 }

@@ -11,7 +11,8 @@ public record DeviceCommandResult(
     string? RawResponse = null,
     bool? ActualIsOn = null,
     decimal? MeasuredVoltageV = null,
-    decimal? MeasuredCurrentMa = null);
+    decimal? MeasuredCurrentMa = null,
+    string? ResolvedSwitchCode = null);
 
 public record DeviceConnectionProbe(
     string Protocol,

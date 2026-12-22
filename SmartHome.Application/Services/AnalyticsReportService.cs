@@ -49,20 +49,68 @@ public class AnalyticsReportService
             UnreadNotifications: unread);
     }
 
-    public async Task<EnergySummaryDto> GetEnergyAnalyticsAsync(int hours = 24, CancellationToken ct = default)
+    public Task<EnergySummaryDto> GetEnergyAnalyticsAsync(int hours = 24, CancellationToken ct = default)
     {
-        var since = DateTimeOffset.UtcNow.AddHours(-Math.Clamp(hours, 1, 168));
+        var period = hours switch
+        {
+            <= 24 => "day",
+            <= 168 => "week",
+            <= 744 => "month",
+            <= 8784 => "year",
+            _ => "all"
+        };
+        return GetEnergyAnalyticsAsync(period, ct);
+    }
+
+    public async Task<EnergySummaryDto> GetEnergyAnalyticsAsync(string? period, CancellationToken ct = default)
+    {
+        var normPeriod = (period ?? "day").Trim().ToLowerInvariant() switch
+        {
+            "24" or "24h" or "day" or "1d" => "day",
+            "168" or "7d" or "week" => "week",
+            "720" or "30d" or "month" => "month",
+            "8760" or "365d" or "year" => "year",
+            "all" or "alltime" or "0" => "all",
+            _ => "day"
+        };
+
         var settings = await _db.HubSettings.AsNoTracking().FirstOrDefaultAsync(ct);
         var tzOffset = TimeSpan.FromMinutes(settings?.TimeZoneOffsetMinutes ?? 120);
         var tariff = settings is { ElectricityTariff: > 0m } ? settings.ElectricityTariff : 1.40m;
         var currency = !string.IsNullOrWhiteSpace(settings?.CurrencyLabel) ? settings!.CurrencyLabel : "руб. ПМР";
 
+        var utcNow = DateTimeOffset.UtcNow;
+        var localNow = utcNow.ToOffset(tzOffset);
+        var localTodayStart = new DateTimeOffset(localNow.Year, localNow.Month, localNow.Day, 0, 0, 0, tzOffset);
+
+        DateTimeOffset? sinceUtc = normPeriod switch
+        {
+            "day" => utcNow.AddHours(-23),
+            "week" => localTodayStart.AddDays(-6).ToUniversalTime(),
+            "month" => localTodayStart.AddDays(-29).ToUniversalTime(),
+            "year" => new DateTimeOffset(localNow.Year, localNow.Month, 1, 0, 0, 0, tzOffset).AddMonths(-11).ToUniversalTime(),
+            _ => null
+        };
+
+        var periodLabel = normPeriod switch
+        {
+            "day" => "За последние 24 часа",
+            "week" => "За последние 7 дней",
+            "month" => "За последние 30 дней",
+            "year" => "За последние 12 месяцев",
+            _ => "За всё время"
+        };
+
         var devices = await _db.Devices.Include(d => d.Room).AsNoTracking().ToListAsync(ct);
-        var metrics = await _db.EnergyMetrics
+        var metricsQuery = _db.EnergyMetrics
             .Include(m => m.Device).ThenInclude(d => d.Room)
             .AsNoTracking()
-            .Where(m => m.RecordedAt >= since)
-            .ToListAsync(ct);
+            .AsQueryable();
+
+        if (sinceUtc.HasValue)
+            metricsQuery = metricsQuery.Where(m => m.RecordedAt >= sinceUtc.Value);
+
+        var metrics = await metricsQuery.ToListAsync(ct);
 
         var currentTotalWatts = Math.Round(devices.Where(d => d.IsOnline && d.Status == DeviceStatus.On).Sum(d => d.CurrentPowerWatts), 1);
 
@@ -78,13 +126,31 @@ public class AnalyticsReportService
             var tel = ParseDeviceTelemetry(d.SettingsJson);
             liveTelemetryByDev[d.Id] = tel;
             var dbKwh = metricsByDev.TryGetValue(d.Id, out var k) ? k : 0m;
-            // For 24h view, prefer Tuya Cloud's real Today kWh if higher than partial local samples
-            var effKwh = (hours <= 24 && tel.Today.HasValue && tel.Today.Value > dbKwh) ? tel.Today.Value : dbKwh;
+            var effKwh = dbKwh;
+            if (normPeriod == "day" && tel.Today.HasValue && tel.Today.Value > effKwh)
+                effKwh = tel.Today.Value;
+            else if (normPeriod == "all" && tel.Total.HasValue && tel.Total.Value > effKwh)
+                effKwh = tel.Total.Value;
+            else if (normPeriod is "week" or "month" or "year" && tel.Today.HasValue && tel.Today.Value > effKwh)
+                effKwh = tel.Today.Value;
+
             if (effKwh > 0m) effectiveKwhByDev[d.Id] = Math.Round(effKwh, 3);
         }
 
         var totalKwh = Math.Round(effectiveKwhByDev.Values.Sum(), 3);
         var periodCost = Math.Round(totalKwh * tariff, 2);
+
+        decimal forecastDaysBasis = normPeriod switch
+        {
+            "day" => 1m,
+            "week" => 7m,
+            "month" => 30m,
+            "year" => 365m,
+            _ => metrics.Count > 0
+                ? Math.Max(1m, (decimal)Math.Ceiling((utcNow - metrics.Min(m => m.RecordedAt)).TotalDays))
+                : 1m
+        };
+        var monthlyForecast = Math.Round(periodCost / forecastDaysBasis * 30m, 2);
 
         var byDevice = devices
             .Where(d => effectiveKwhByDev.ContainsKey(d.Id) || d.CurrentPowerWatts > 0m || liveTelemetryByDev[d.Id].Total.HasValue)
@@ -118,27 +184,162 @@ public class AnalyticsReportService
             .ThenByDescending(x => x.PowerWatts)
             .ToList();
 
-        // Average watts per device per hour (NOT sum of duplicate samples!), localized to user's timezone
-        var hourly = metrics
-            .GroupBy(m =>
-            {
-                var local = m.RecordedAt.ToOffset(tzOffset);
-                return new DateTime(local.Year, local.Month, local.Day, local.Hour, 0, 0);
-            })
-            .OrderBy(g => g.Key)
-            .Select(g =>
-            {
-                var avgTotalWatts = Math.Round(
-                    g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1);
-                return new EnergyTimePointDto(
-                    g.Key.ToString("HH:00"),
-                    avgTotalWatts,
-                    Math.Round(g.Sum(x => x.ConsumedKwh), 4));
-            })
-            .ToList();
+        var timeline = BuildEnergyTimeline(normPeriod, metrics, tzOffset, localNow, currentTotalWatts);
 
         var recs = BuildRecommendations(devices, byDevice, currentTotalWatts);
-        return new EnergySummaryDto(currentTotalWatts, totalKwh, periodCost, byDevice, byRoom, hourly, recs, tariff, currency);
+        return new EnergySummaryDto(
+            currentTotalWatts,
+            totalKwh,
+            periodCost,
+            byDevice,
+            byRoom,
+            timeline,
+            recs,
+            tariff,
+            currency,
+            normPeriod,
+            periodLabel,
+            monthlyForecast);
+    }
+
+    private static List<EnergyTimePointDto> BuildEnergyTimeline(
+        string period,
+        List<Domain.Entities.EnergyMetric> metrics,
+        TimeSpan tzOffset,
+        DateTimeOffset localNow,
+        decimal currentTotalWatts)
+    {
+        var points = new List<EnergyTimePointDto>();
+        string[] ruMonths = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+        if (period == "day")
+        {
+            var byHour = metrics
+                .GroupBy(m =>
+                {
+                    var loc = m.RecordedAt.ToOffset(tzOffset);
+                    return new DateTime(loc.Year, loc.Month, loc.Day, loc.Hour, 0, 0);
+                })
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        Watts: Math.Round(g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1),
+                        Kwh: Math.Round(g.Sum(x => x.ConsumedKwh), 4)
+                    ));
+
+            var curHour = new DateTime(localNow.Year, localNow.Month, localNow.Day, localNow.Hour, 0, 0);
+            for (int i = 23; i >= 0; i--)
+            {
+                var slot = curHour.AddHours(-i);
+                var has = byHour.TryGetValue(slot, out var val);
+                var watts = has ? val.Watts : (i == 0 && currentTotalWatts > 0 ? currentTotalWatts : 0m);
+                var kwh = has ? val.Kwh : 0m;
+                points.Add(new EnergyTimePointDto(slot.ToString("HH:00"), watts, kwh));
+            }
+            return points;
+        }
+
+        if (period is "week" or "month")
+        {
+            var daysCount = period == "week" ? 7 : 30;
+            var byDay = metrics
+                .GroupBy(m => DateOnly.FromDateTime(m.RecordedAt.ToOffset(tzOffset).DateTime))
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        Watts: Math.Round(g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1),
+                        Kwh: Math.Round(g.Sum(x => x.ConsumedKwh), 4)
+                    ));
+
+            var today = DateOnly.FromDateTime(localNow.DateTime);
+            for (int i = daysCount - 1; i >= 0; i--)
+            {
+                var day = today.AddDays(-i);
+                var has = byDay.TryGetValue(day, out var val);
+                var watts = has ? val.Watts : (i == 0 && currentTotalWatts > 0 ? currentTotalWatts : 0m);
+                var kwh = has ? val.Kwh : 0m;
+                points.Add(new EnergyTimePointDto(day.ToString("dd.MM"), watts, kwh));
+            }
+            return points;
+        }
+
+        if (period == "year")
+        {
+            var byMonth = metrics
+                .GroupBy(m =>
+                {
+                    var loc = m.RecordedAt.ToOffset(tzOffset);
+                    return (loc.Year, loc.Month);
+                })
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        Watts: Math.Round(g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1),
+                        Kwh: Math.Round(g.Sum(x => x.ConsumedKwh), 4)
+                    ));
+
+            var curMonth = new DateTime(localNow.Year, localNow.Month, 1);
+            for (int i = 11; i >= 0; i--)
+            {
+                var m = curMonth.AddMonths(-i);
+                var has = byMonth.TryGetValue((m.Year, m.Month), out var val);
+                var label = $"{ruMonths[m.Month - 1]} {(m.Year % 100):00}";
+                points.Add(new EnergyTimePointDto(label, has ? val.Watts : 0m, has ? val.Kwh : 0m));
+            }
+            return points;
+        }
+
+        // "all": dynamically choose daily buckets (up to 45d) or monthly buckets (> 45d), minimum 7-day baseline
+        var todayAll = DateOnly.FromDateTime(localNow.DateTime);
+        var minDay = metrics.Count > 0
+            ? DateOnly.FromDateTime(metrics.Min(m => m.RecordedAt.ToOffset(tzOffset).DateTime))
+            : todayAll.AddDays(-6);
+        var spanDays = todayAll.DayNumber - minDay.DayNumber;
+
+        if (spanDays <= 45)
+        {
+            var startDay = spanDays < 6 ? todayAll.AddDays(-6) : minDay;
+            var byDay = metrics
+                .GroupBy(m => DateOnly.FromDateTime(m.RecordedAt.ToOffset(tzOffset).DateTime))
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        Watts: Math.Round(g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1),
+                        Kwh: Math.Round(g.Sum(x => x.ConsumedKwh), 4)
+                    ));
+
+            for (var d = startDay; d <= todayAll; d = d.AddDays(1))
+            {
+                var has = byDay.TryGetValue(d, out var val);
+                var watts = has ? val.Watts : (d == todayAll && currentTotalWatts > 0 ? currentTotalWatts : 0m);
+                points.Add(new EnergyTimePointDto(d.ToString("dd.MM"), watts, has ? val.Kwh : 0m));
+            }
+            return points;
+        }
+        else
+        {
+            var byMonth = metrics
+                .GroupBy(m =>
+                {
+                    var loc = m.RecordedAt.ToOffset(tzOffset);
+                    return (loc.Year, loc.Month);
+                })
+                .ToDictionary(
+                    g => g.Key,
+                    g => (
+                        Watts: Math.Round(g.GroupBy(x => x.DeviceId).Sum(dg => dg.Average(x => x.PowerWatts)), 1),
+                        Kwh: Math.Round(g.Sum(x => x.ConsumedKwh), 4)
+                    ));
+
+            var startM = new DateTime(minDay.Year, minDay.Month, 1);
+            var endM = new DateTime(todayAll.Year, todayAll.Month, 1);
+            for (var m = startM; m <= endM; m = m.AddMonths(1))
+            {
+                var has = byMonth.TryGetValue((m.Year, m.Month), out var val);
+                points.Add(new EnergyTimePointDto($"{ruMonths[m.Month - 1]} {m.Year}", has ? val.Watts : 0m, has ? val.Kwh : 0m));
+            }
+            return points;
+        }
     }
 
     private static (decimal? V, decimal? Ma, decimal? Today, decimal? Total) ParseDeviceTelemetry(string? settingsJson)

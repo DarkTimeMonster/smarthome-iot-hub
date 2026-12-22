@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +21,7 @@ public class TuyaCloudClient : ITuyaCloudClient
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
     private readonly SemaphoreSlim _sharingRefreshLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, string> _resolvedSwitchCodes = new(StringComparer.OrdinalIgnoreCase);
     private TuyaCloudConfig? _config;
     private TuyaSharingSession? _sharingSession;
     private Func<TuyaSharingSession, Task>? _onSharingSessionRefreshed;
@@ -694,6 +696,13 @@ public class TuyaCloudClient : ITuyaCloudClient
 
                 var statuses = ExtractStatusDict(d);
                 var switchCode = PickSwitchCode(statuses, tuyaCat);
+                // Query device specifications to obtain the exact writable switch/start DP (kettles, boilers, fans often use 'start', 'switch', 'power', not 'switch_1')
+                var (specSwitch, _) = await ResolveSharingSwitchCodeFromSpecAsync(id, ct);
+                if (!string.IsNullOrWhiteSpace(specSwitch))
+                {
+                    switchCode = specSwitch;
+                    _resolvedSwitchCodes[id] = specSwitch;
+                }
                 var isOn = statuses.TryGetValue(switchCode, out var swVal) && swVal.ValueKind == JsonValueKind.True;
                 var powerWatts = ExtractPowerWatts(statuses, isOn);
                 var supportsDim = statuses.ContainsKey("bright_value_v2") || statuses.ContainsKey("bright_value");
@@ -762,7 +771,9 @@ public class TuyaCloudClient : ITuyaCloudClient
 
         var tuyaCat = (GetStr(devEl, "category") ?? "cz").ToLowerInvariant();
         var statuses = ExtractStatusDict(devEl);
-        var switchCode = PickSwitchCode(statuses, tuyaCat);
+        var switchCode = _resolvedSwitchCodes.TryGetValue(tuyaDeviceId, out var cachedSw) && statuses.ContainsKey(cachedSw)
+            ? cachedSw
+            : PickSwitchCode(statuses, tuyaCat);
 
         bool? actualIsOn = null;
         if (statuses.TryGetValue(switchCode, out var swEl) && (swEl.ValueKind == JsonValueKind.True || swEl.ValueKind == JsonValueKind.False))
@@ -785,18 +796,60 @@ public class TuyaCloudClient : ITuyaCloudClient
             MeasuredPowerWatts: powerWatts, ActualIsOn: actualIsOn, MeasuredVoltageV: voltageV, MeasuredCurrentMa: currentMa);
     }
 
-    private async Task<DeviceCommandResult> SendSharingCommandAsync(
-        string tuyaDeviceId,
-        string switchCode,
-        string command,
-        IDictionary<string, object?>? parameters,
-        CancellationToken ct)
+    private async Task<(string? SwitchCode, List<string> AvailableFunctions)> ResolveSharingSwitchCodeFromSpecAsync(string tuyaDeviceId, CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
-        var dpSwitch = string.IsNullOrWhiteSpace(switchCode) ? "switch_1" : switchCode;
-        var cmds = new List<object>();
-        var cmdLower = command.ToLowerInvariant();
+        var allFuncs = new List<string>();
+        var boolFuncs = new List<string>();
+        try
+        {
+            var (ok, res, _) = await SendSharingRequestAsync(
+                HttpMethod.Get,
+                $"/v1.1/m/life/{Uri.EscapeDataString(tuyaDeviceId)}/specifications",
+                null,
+                null,
+                false,
+                ct);
 
+            if (ok && res.ValueKind == JsonValueKind.Object &&
+                res.TryGetProperty("functions", out var fnArr) && fnArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var fn in fnArr.EnumerateArray())
+                {
+                    var code = GetStr(fn, "code");
+                    var type = (GetStr(fn, "type") ?? "").ToLowerInvariant();
+                    if (string.IsNullOrWhiteSpace(code)) continue;
+                    allFuncs.Add(code);
+                    if (type == "boolean")
+                        boolFuncs.Add(code);
+                }
+            }
+        }
+        catch { }
+
+        if (boolFuncs.Count == 0)
+            return (null, allFuncs);
+
+        string[] priority =
+        [
+            "switch_1", "switch", "start", "power", "switch_power", "power_go",
+            "switch_all", "switch_led", "switch_fan", "power_switch", "master_switch"
+        ];
+        foreach (var p in priority)
+        {
+            var match = boolFuncs.FirstOrDefault(c => c.Equals(p, StringComparison.OrdinalIgnoreCase));
+            if (match != null) return (match, allFuncs);
+        }
+
+        var partial = boolFuncs.FirstOrDefault(c =>
+            c.Contains("switch", StringComparison.OrdinalIgnoreCase) ||
+            c.Contains("power", StringComparison.OrdinalIgnoreCase) ||
+            c.Contains("start", StringComparison.OrdinalIgnoreCase));
+        return (partial ?? boolFuncs[0], allFuncs);
+    }
+
+    private static List<object> BuildSharingCommands(string dpSwitch, string cmdLower, IDictionary<string, object?>? parameters)
+    {
+        var cmds = new List<object>();
         switch (cmdLower)
         {
             case "turn_on":
@@ -822,6 +875,27 @@ public class TuyaCloudClient : ITuyaCloudClient
                 cmds.Add(new { code = dpSwitch, value = true });
                 break;
         }
+        return cmds;
+    }
+
+    private async Task<DeviceCommandResult> SendSharingCommandAsync(
+        string tuyaDeviceId,
+        string switchCode,
+        string command,
+        IDictionary<string, object?>? parameters,
+        CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        var dpSwitch = string.IsNullOrWhiteSpace(switchCode) ? "switch_1" : switchCode.Trim();
+        if (_resolvedSwitchCodes.TryGetValue(tuyaDeviceId, out var cachedSwitch) &&
+            !string.IsNullOrWhiteSpace(cachedSwitch) &&
+            dpSwitch.Equals("switch_1", StringComparison.OrdinalIgnoreCase))
+        {
+            dpSwitch = cachedSwitch;
+        }
+
+        var cmdLower = command.ToLowerInvariant();
+        var cmds = BuildSharingCommands(dpSwitch, cmdLower, parameters);
 
         var (ok, _, err) = await SendSharingRequestAsync(
             HttpMethod.Post,
@@ -830,13 +904,71 @@ public class TuyaCloudClient : ITuyaCloudClient
             new Dictionary<string, object?> { ["commands"] = cmds },
             false,
             ct);
+
+        string? newlyResolvedSwitch = null;
+
+        // Tuya error 2008 = command or value not support -> auto-discover the real writable DP from device specifications and retry!
+        if (!ok && err != null && (err.Contains("2008", StringComparison.OrdinalIgnoreCase) || err.Contains("not support", StringComparison.OrdinalIgnoreCase)))
+        {
+            var (specSwitch, availFuncs) = await ResolveSharingSwitchCodeFromSpecAsync(tuyaDeviceId, ct);
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(specSwitch)) candidates.Add(specSwitch);
+            foreach (var fallback in new[] { "switch", "start", "power", "switch_1", "switch_power", "power_go", "switch_led", "switch_fan" })
+            {
+                if (availFuncs.Count == 0 || availFuncs.Any(f => f.Equals(fallback, StringComparison.OrdinalIgnoreCase)))
+                    candidates.Add(fallback);
+            }
+
+            foreach (var cand in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (cand.Equals(dpSwitch, StringComparison.OrdinalIgnoreCase)) continue;
+                var retryCmds = BuildSharingCommands(cand, cmdLower, parameters);
+                var (rOk, _, rErr) = await SendSharingRequestAsync(
+                    HttpMethod.Post,
+                    $"/v1.1/m/thing/{Uri.EscapeDataString(tuyaDeviceId)}/commands",
+                    null,
+                    new Dictionary<string, object?> { ["commands"] = retryCmds },
+                    false,
+                    ct);
+                if (rOk)
+                {
+                    ok = true;
+                    err = null;
+                    dpSwitch = cand;
+                    newlyResolvedSwitch = cand;
+                    _resolvedSwitchCodes[tuyaDeviceId] = cand;
+                    break;
+                }
+                err = rErr;
+            }
+
+            if (!ok)
+            {
+                sw.Stop();
+                var fnHint = availFuncs.Count > 0
+                    ? $" (поддерживаемые команды: {string.Join(", ", availFuncs.Take(5))})"
+                    : "";
+                return new DeviceCommandResult(
+                    false,
+                    $"Устройство не поддерживает команду «{dpSwitch}»{fnHint}. Возможно, оно управляется только в специальном режиме или снято с базы.",
+                    DeviceOffline: false,
+                    LatencyMs: (int)sw.ElapsedMilliseconds);
+            }
+        }
+
         sw.Stop();
 
         if (!ok)
-            return new DeviceCommandResult(false, $"Smart Life QR: {err}", true, (int)sw.ElapsedMilliseconds);
+        {
+            var isOfflineErr = err != null && (err.Contains("2001", StringComparison.OrdinalIgnoreCase) || err.Contains("offline", StringComparison.OrdinalIgnoreCase));
+            var humanMsg = isOfflineErr
+                ? "Устройство Smart Life не в сети (отключено от питания или Wi-Fi)."
+                : $"Smart Life: {err}";
+            return new DeviceCommandResult(false, humanMsg, DeviceOffline: isOfflineErr, LatencyMs: (int)sw.ElapsedMilliseconds);
+        }
 
         if (cmdLower is "turn_off" or "unlock")
-            return new DeviceCommandResult(true, $"Smart Life QR выключил устройство ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false);
+            return new DeviceCommandResult(true, $"Smart Life выключил устройство ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds, MeasuredPowerWatts: 0m, ActualIsOn: false, ResolvedSwitchCode: newlyResolvedSwitch);
 
         if (sw.ElapsedMilliseconds > 15)
         {
@@ -853,8 +985,8 @@ public class TuyaCloudClient : ITuyaCloudClient
         }
         catch { }
 
-        return new DeviceCommandResult(true, $"Smart Life QR выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds,
-            MeasuredPowerWatts: watts, ActualIsOn: true, MeasuredVoltageV: volts, MeasuredCurrentMa: ampsMa);
+        return new DeviceCommandResult(true, $"Smart Life выполнил команду ({dpSwitch}) за {sw.ElapsedMilliseconds} мс.", false, (int)sw.ElapsedMilliseconds,
+            MeasuredPowerWatts: watts, ActualIsOn: true, MeasuredVoltageV: volts, MeasuredCurrentMa: ampsMa, ResolvedSwitchCode: newlyResolvedSwitch);
     }
 
     private async Task RefreshSharingTokenIfNeededAsync(CancellationToken ct, bool force = false)
@@ -1160,13 +1292,19 @@ public class TuyaCloudClient : ITuyaCloudClient
     {
         string[] preferred = tuyaCat is "dj" or "dd" or "fwd" or "xdd"
             ? ["switch_led", "switch_1", "switch"]
-            : ["switch_1", "switch", "switch_all", "switch_led", "power"];
+            : ["switch_1", "switch", "start", "power", "switch_power", "power_go", "switch_all", "switch_led", "switch_fan", "power_switch"];
 
         foreach (var p in preferred)
             if (statuses.ContainsKey(p)) return p;
 
-        var firstSwitch = statuses.Keys.FirstOrDefault(k => k.StartsWith("switch", StringComparison.OrdinalIgnoreCase));
-        return firstSwitch ?? (tuyaCat is "dj" or "dd" ? "switch_led" : "switch_1");
+        var firstBoolSwitch = statuses
+            .FirstOrDefault(kv =>
+                (kv.Value.ValueKind == JsonValueKind.True || kv.Value.ValueKind == JsonValueKind.False) &&
+                (kv.Key.Contains("switch", StringComparison.OrdinalIgnoreCase) ||
+                 kv.Key.Contains("power", StringComparison.OrdinalIgnoreCase) ||
+                 kv.Key.Equals("start", StringComparison.OrdinalIgnoreCase)))
+            .Key;
+        return firstBoolSwitch ?? (tuyaCat is "dj" or "dd" ? "switch_led" : (tuyaCat is "bh" ? "start" : (tuyaCat is "fs" or "rs" ? "switch" : "switch_1")));
     }
 
     private static string MapTuyaCategory(string cat) => cat switch

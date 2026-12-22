@@ -388,7 +388,8 @@ public class DeviceService
         decimal? voltageV,
         decimal? currentMa,
         decimal? todayKwh,
-        decimal? totalKwh)
+        decimal? totalKwh,
+        string? switchCode = null)
     {
         var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(settingsJson))
@@ -417,6 +418,7 @@ public class DeviceService
         if (currentMa.HasValue) dict["liveCurrentMa"] = currentMa.Value;
         if (todayKwh.HasValue) dict["tuyaTodayKwh"] = todayKwh.Value;
         if (totalKwh.HasValue) dict["tuyaTotalKwh"] = totalKwh.Value;
+        if (!string.IsNullOrWhiteSpace(switchCode)) dict["switchCode"] = switchCode.Trim();
         return JsonSerializer.Serialize(dict);
     }
 
@@ -469,18 +471,29 @@ public class DeviceService
         var gwResult = await _gateway.SendCommandAsync(device, effectiveCommand, parameters, ct);
         if (!gwResult.Success)
         {
-            device.IsOnline = false;
-            device.Status = DeviceStatus.Unavailable;
-            device.CurrentPowerWatts = 0m;
-            await _db.SaveChangesAsync(ct);
+            if (gwResult.DeviceOffline)
+            {
+                device.IsOnline = false;
+                device.Status = DeviceStatus.Unavailable;
+                device.CurrentPowerWatts = 0m;
+                await _db.SaveChangesAsync(ct);
 
-            await _events.LogEventAsync(EventType.DeviceUnavailable, EventSeverity.Critical,
-                $"Устройство «{device.Name}» недоступно",
-                gwResult.Message,
-                userId: actorUserId, deviceId: device.Id, scenarioId: scenarioId,
-                createNotifications: true, ct: ct);
+                await _events.LogEventAsync(EventType.DeviceUnavailable, EventSeverity.Critical,
+                    $"Устройство «{device.Name}» недоступно",
+                    gwResult.Message,
+                    userId: actorUserId, deviceId: device.Id, scenarioId: scenarioId,
+                    createNotifications: true, ct: ct);
 
-            await BroadcastDeviceAsync(device, ct);
+                await BroadcastDeviceAsync(device, ct);
+            }
+            else
+            {
+                await _events.LogEventAsync(EventType.UserAction, EventSeverity.Warning,
+                    $"Команда для «{device.Name}» отклонена",
+                    gwResult.Message,
+                    userId: actorUserId, deviceId: device.Id, scenarioId: scenarioId,
+                    createNotifications: false, ct: ct);
+            }
             return (false, gwResult.Message, device);
         }
 
@@ -579,13 +592,14 @@ public class DeviceService
             device.CurrentPowerWatts = 0m;
         }
 
-        if (gwResult.MeasuredVoltageV.HasValue || gwResult.MeasuredCurrentMa.HasValue)
+        if (gwResult.MeasuredVoltageV.HasValue || gwResult.MeasuredCurrentMa.HasValue || !string.IsNullOrWhiteSpace(gwResult.ResolvedSwitchCode))
         {
             device.SettingsJson = MergeLiveTelemetryIntoSettings(
                 device.SettingsJson,
                 gwResult.MeasuredVoltageV,
                 device.Status == DeviceStatus.On ? gwResult.MeasuredCurrentMa : 0m,
-                null, null);
+                null, null,
+                gwResult.ResolvedSwitchCode);
         }
 
         if (device.Status == DeviceStatus.On && device.CurrentPowerWatts > 0m)
